@@ -1,0 +1,12 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "",
+    "Category": "Games",
+    "Modules": [
+        {
+            "Name": "CS3",
+            "Type": "Runtime",
+            "LoadingPhase": "Default"
+        }
+    ]
+}
