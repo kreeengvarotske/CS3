@@ -123,6 +123,8 @@ void ARangeController::InjectCheckInput(float DeltaTime)
 void ARangeController::PlayerTick(float DeltaTime)
 {
     if (bCheck) InjectCheckInput(DeltaTime);
+    if (!bCheck && LastTime == 0 && FParse::Param(FCommandLine::Get(), TEXT("RangeAutoRecord")))
+        StartCapture();
     CurrentInput = {};
     CurrentInput.DegreesPerUnit = Sensitivity;
     Super::PlayerTick(DeltaTime);
@@ -255,6 +257,8 @@ void ARangeController::Shoot(int32 Index)
             CurrentInput.MouseX, CurrentInput.MouseY) : nullptr;
         if (Click && Samples.Num() > 0 && !WasInputKeyJustPressed(EKeys::R))
         {
+            if (!bCheck && ShotRows.Num() == 1)
+                UE_LOG(LogTemp, Display, TEXT("Range: first shot matched Slate input"));
             FRotator AtPress = RotationBeforeInput;
             AtPress.Yaw += Click->Delta.X * CurrentInput.DegreesPerUnit;
             AtPress.Pitch = FMath::Clamp(FRotator::NormalizeAxis(AtPress.Pitch) +
@@ -292,6 +296,8 @@ void ARangeController::StartCapture()
         if (!FSlateApplication::Get().RegisterInputPreProcessor(ClickProbe)) ClickProbe.Reset();
     }
     bRecording = true;
+    UE_LOG(LogTemp, Display, TEXT("Range capture started, probe=%s"),
+        bCheck ? TEXT("Synthetic") : ClickProbe ? TEXT("Slate") : TEXT("Off"));
     Status = TEXT("REC");
 }
 

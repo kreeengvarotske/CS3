@@ -3,6 +3,7 @@ param(
     [string] $Engine = 'D:\CS3\Engine\UE_5.9',
     [switch] $Check,
     [switch] $ClickProbe,
+    [switch] $AutoRecord,
     [ValidateRange(0.001, 0.5)]
     [double] $Sensitivity = 0.05,
     [ValidateRange(0, 1000)]
@@ -24,6 +25,7 @@ $options = @($project, '-game', '-dx11', '-culture=en', '-NoLiveCoding', '-windo
     '-ResX=1280', '-ResY=720', '-nosplash', '-nop4', "-ExecCmds=t.MaxFPS $MaxFPS")
 if (!$Check) {
     if ($ClickProbe) { $options += '-ClickProbe' }
+    if ($AutoRecord) { $options += '-RangeAutoRecord' }
     $options += "-RangeSensitivity=$($Sensitivity.ToString([Globalization.CultureInfo]::InvariantCulture))"
     & $editor @options
     if ($LASTEXITCODE -ne 0) { throw "Range exited with code $LASTEXITCODE" }
