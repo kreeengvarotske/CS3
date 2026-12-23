@@ -1,0 +1,17 @@
+# Local measurements and editor state
+/measurements/
+.vs/
+.idea/
+*.sln
+*.suo
+*.user
+
+# Unreal Engine generated files
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+
+# Local configuration
+.env
+.env.local
