@@ -45,12 +45,17 @@ if (!$capture) { throw "Capture missing. See $log" }
 $name = Split-Path -Leaf $capture.Matches[0].Groups[1].Value
 $base = Join-Path $game "Saved\Measurements\$name"
 $shots = Import-Csv -LiteralPath "$base-shots.csv"
-if (($shots.Zone -join ',') -ne 'Head,Torso,Miss' -or ($shots.Sample -join ',') -ne '20,40,60') {
+if (($shots.Zone -join ',') -ne 'Head,Torso,Miss,Head,Head,Miss' -or ($shots.Sample -join ',') -ne '20,40,60,65,65,120') {
     throw "Unexpected shot results. See $base-shots.csv"
 }
 $stats = & "$PSScriptRoot\Measure-FrameTime.ps1" -Path "$base-frames.csv"
 if ($stats.Frames -ne 120) { throw "Expected 120 frames. See $base-frames.csv" }
 $rows = Import-Csv -LiteralPath "$base-frames.csv"
+if ([int]$rows[64].SamplesX -ne 2 -or [double]$rows[64].MouseX -ne -180 -or
+    [int]$rows[64].Presses -ne 2 -or [int]$rows[119].Presses -ne 1 -or
+    ($rows | Measure-Object -Property Presses -Sum).Sum -ne 6) {
+    throw "Batched mouse events or final click missing. See $base-frames.csv"
+}
 foreach ($shot in $shots) {
     if ($rows[([int]$shot.Sample - 1)].Frame -ne $shot.Frame) { throw 'Shot and input frames differ' }
 }

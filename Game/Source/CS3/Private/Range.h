@@ -12,6 +12,9 @@ struct FRangeInputSample
     float FrameMs = 0;
     float MouseX = 0;
     float MouseY = 0;
+    int32 SamplesX = 0;
+    int32 SamplesY = 0;
+    int32 Presses = 0;
     float DegreesPerUnit = 0;
     double YawDelta = 0;
     double PitchDelta = 0;
@@ -35,6 +38,8 @@ class ARangeController : public APlayerController
     GENERATED_BODY()
 public:
     virtual void BeginPlay() override;
+    virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+    virtual void FlushPressedKeys() override;
     virtual void PlayerTick(float DeltaTime) override;
     virtual void UpdateRotation(float DeltaTime) override;
     virtual void UpdateCameraManager(float DeltaSeconds) override;
@@ -55,7 +60,10 @@ private:
     void InjectCheckInput(float DeltaTime);
     void StartCapture();
     void SaveCapture();
-    bool bFire = false;
+    int32 PendingShots = 0;
+    int32 PendingX = 0;
+    int32 PendingY = 0;
+    bool bStopAfterCamera = false;
     bool bCheck = false;
     int32 CheckFrame = 0;
     bool bMoved = false;

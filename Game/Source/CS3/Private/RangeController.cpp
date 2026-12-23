@@ -7,6 +7,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "InputKeyEventArgs.h"
+#include "KeyState.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
@@ -21,6 +22,22 @@ void ARangeController::BeginPlay()
     {
         Sensitivity = FMath::Clamp(InitialSensitivity, 0.001f, 0.5f);
     }
+}
+
+bool ARangeController::InputKey(const FInputKeyEventArgs& Params)
+{
+    if (Params.Event == IE_Axis)
+    {
+        if (Params.Key == EKeys::MouseX) PendingX += Params.NumSamples;
+        if (Params.Key == EKeys::MouseY) PendingY += Params.NumSamples;
+    }
+    return Super::InputKey(Params);
+}
+
+void ARangeController::FlushPressedKeys()
+{
+    PendingX = PendingY = PendingShots = 0;
+    Super::FlushPressedKeys();
 }
 
 void ARangeController::UpdateRotation(float DeltaTime)
@@ -53,7 +70,13 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     };
     switch (CheckFrame)
     {
-    case 30: case 150: Key(EKeys::K, IE_Pressed); break;
+    case 30: Key(EKeys::K, IE_Pressed); break;
+    case 150:
+        Axis(EKeys::MouseX, 180);
+        Key(EKeys::LeftMouseButton, IE_Pressed);
+        Key(EKeys::LeftMouseButton, IE_Released);
+        Key(EKeys::K, IE_Pressed);
+        break;
     case 31: case 151: Key(EKeys::K, IE_Released); break;
     case 50: Key(EKeys::LeftMouseButton, IE_Pressed); break;
     case 51: case 71: case 91: Key(EKeys::LeftMouseButton, IE_Released); break;
@@ -65,6 +88,14 @@ void ARangeController::InjectCheckInput(float DeltaTime)
         Axis(EKeys::MouseY, 44);
         Axis(EKeys::MouseX, 180);
         Key(EKeys::LeftMouseButton, IE_Pressed);
+        break;
+    case 95:
+        Axis(EKeys::MouseX, -100);
+        Key(EKeys::LeftMouseButton, IE_Pressed);
+        Key(EKeys::LeftMouseButton, IE_Released);
+        Axis(EKeys::MouseX, -80);
+        Key(EKeys::LeftMouseButton, IE_DoubleClick);
+        Key(EKeys::LeftMouseButton, IE_Released);
         break;
     case 100: Key(EKeys::W, IE_Pressed); break;
     case 110: Key(EKeys::Right, IE_Pressed); break;
@@ -86,6 +117,18 @@ void ARangeController::PlayerTick(float DeltaTime)
     CurrentInput = {};
     CurrentInput.DegreesPerUnit = Sensitivity;
     Super::PlayerTick(DeltaTime);
+    CurrentInput.SamplesX = PendingX;
+    CurrentInput.SamplesY = PendingY;
+    PendingX = PendingY = 0;
+    if (PlayerInput && GetCharacter())
+    {
+        // UE already includes double-click presses in IE_Pressed.
+        if (const FKeyState* Button = PlayerInput->GetKeyState(EKeys::LeftMouseButton))
+        {
+            CurrentInput.Presses = Button->EventCounts[IE_Pressed].Num();
+            PendingShots += CurrentInput.Presses;
+        }
+    }
     static const auto* Cap = IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"));
     static const auto* Method = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod"));
     MaxFPS = Cap->GetFloat();
@@ -102,7 +145,7 @@ void ARangeController::PlayerTick(float DeltaTime)
             CurrentInput.MaxFPS = MaxFPS;
             CurrentInput.AA = AA;
             Samples.Add(CurrentInput);
-            if (Samples.Num() >= 120000) SaveCapture();
+            if (Samples.Num() >= 120000) bStopAfterCamera = true;
         }
     }
     LastTime = Now;
@@ -111,7 +154,7 @@ void ARangeController::PlayerTick(float DeltaTime)
         bMoved = RangePawn->GetActorLocation().X > 1;
     if (bCheck && CheckFrame == 160)
     {
-        bAimValid &= Shots == 3 && Hits == 2 && ShotRows.Num() == 4 && Samples.Num() == 120
+        bAimValid &= Shots == 6 && Hits == 4 && ShotRows.Num() == 7 && Samples.Num() == 120
             && Status == TEXT("SAVED");
         UE_LOG(LogTemp, Display, TEXT("RangeCheck shots=%d hits=%d moved=%d"), Shots, Hits, bMoved);
     }
@@ -134,7 +177,6 @@ void ARangeController::PlayerTick(float DeltaTime)
     RangePawn->AddMovementInput(Heading.Vector(), int(IsInputKeyDown(EKeys::W)) - int(IsInputKeyDown(EKeys::S)));
     RangePawn->AddMovementInput(Heading.RotateVector(FVector::RightVector),
         int(IsInputKeyDown(EKeys::D)) - int(IsInputKeyDown(EKeys::A)));
-    if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) bFire = true;
     const int32 Coarse = int(WasInputKeyJustPressed(EKeys::Up)) - int(WasInputKeyJustPressed(EKeys::Down));
     const int32 Fine = int(WasInputKeyJustPressed(EKeys::Right)) - int(WasInputKeyJustPressed(EKeys::Left));
     Sensitivity = FMath::Clamp(Sensitivity + Coarse * 0.005f + Fine * 0.001f, 0.001f, 0.5f);
@@ -156,7 +198,7 @@ void ARangeController::PlayerTick(float DeltaTime)
     if (WasInputKeyJustPressed(EKeys::Three)) ConsoleCommand(TEXT("r.AntiAliasingMethod 2"));
     if (WasInputKeyJustPressed(EKeys::K))
     {
-        if (bRecording) SaveCapture();
+        if (bRecording) bStopAfterCamera = true;
         else StartCapture();
     }
 }
@@ -164,11 +206,12 @@ void ARangeController::PlayerTick(float DeltaTime)
 void ARangeController::UpdateCameraManager(float DeltaSeconds)
 {
     Super::UpdateCameraManager(DeltaSeconds);
-    if (bFire && PlayerCameraManager && GetPawn())
+    if (PlayerCameraManager && GetPawn())
     {
-        bFire = false;
-        Shoot();
+        for (int32 Index = 0; Index < PendingShots; ++Index) Shoot();
     }
+    PendingShots = 0;
+    if (bStopAfterCamera) SaveCapture();
 }
 
 void ARangeController::Shoot()
@@ -186,7 +229,9 @@ void ARangeController::Shoot()
     {
         bAimValid &= (Shots == 1 && Zone == TEXT("Head"))
             || (Shots == 2 && Zone == TEXT("Torso"))
-            || (Shots == 3 && Zone == TEXT("Miss"));
+            || (Shots == 3 && Zone == TEXT("Miss"))
+            || ((Shots == 4 || Shots == 5) && Zone == TEXT("Head"))
+            || (Shots == 6 && Zone == TEXT("Miss"));
     }
     if (bHit) ++Hits;
     MarkerTime = bHit ? 0.16f : 0.f;
@@ -211,15 +256,17 @@ void ARangeController::StartCapture()
 void ARangeController::SaveCapture()
 {
     bRecording = false;
+    bStopAfterCamera = false;
     const FString Folder = FPaths::ProjectSavedDir() / TEXT("Measurements");
     const FString Base = Folder / FDateTime::UtcNow().ToString(TEXT("%Y%m%d-%H%M%S-%s"));
-    FString Frames(TEXT("FrameTimeMs,Frame,MouseX,MouseY,DegreesPerUnit,YawDelta,PitchDelta,MaxFPS,AA\n"));
+    FString Frames(TEXT("FrameTimeMs,Frame,MouseX,MouseY,DegreesPerUnit,YawDelta,PitchDelta,MaxFPS,AA,SamplesX,SamplesY,Presses\n"));
     Frames.Reserve(80 * Samples.Num());
     for (const FRangeInputSample& Sample : Samples)
     {
-        Frames += FString::Printf(TEXT("%.6f,%llu,%.6f,%.6f,%.8f,%.8f,%.8f,%.2f,%d\n"),
+        Frames += FString::Printf(TEXT("%.6f,%llu,%.6f,%.6f,%.8f,%.8f,%.8f,%.2f,%d,%d,%d,%d\n"),
             Sample.FrameMs, Sample.Frame, Sample.MouseX, Sample.MouseY, Sample.DegreesPerUnit,
-            Sample.YawDelta, Sample.PitchDelta, Sample.MaxFPS, Sample.AA);
+            Sample.YawDelta, Sample.PitchDelta, Sample.MaxFPS, Sample.AA,
+            Sample.SamplesX, Sample.SamplesY, Sample.Presses);
     }
     const bool bSaved = IFileManager::Get().MakeDirectory(*Folder, true)
         && FFileHelper::SaveStringToFile(Frames, *(Base + TEXT("-frames.csv")))
