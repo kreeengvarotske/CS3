@@ -116,6 +116,8 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     case 130: Key(EKeys::W, IE_Released); break;
     case 161: Key(EKeys::R, IE_Pressed); break;
     case 162: Key(EKeys::R, IE_Released); break;
+    case 164: case 173: case 182: Key(EKeys::T, IE_Pressed); break;
+    case 165: case 174: case 183: Key(EKeys::T, IE_Released); break;
     case 185: case 188: case 191: case 194: Key(EKeys::F6, IE_Pressed); break;
     case 186: case 189: case 192: case 195: Key(EKeys::F6, IE_Released); break;
     }
@@ -192,7 +194,7 @@ void ARangeController::PlayerTick(float DeltaTime)
         bMoved = RangePawn->GetActorLocation().X > 1;
     if (bCheck && CheckFrame == 160)
     {
-        bAimValid &= Shots == 6 && Hits == 4 && ShotRows.Num() == 7 && Samples.Num() == 120
+        bAimValid &= Shots == 6 && Hits == 4 && HeadHits == 3 && ShotRows.Num() == 7 && Samples.Num() == 120
             && Status == TEXT("SAVED");
         UE_LOG(LogTemp, Display, TEXT("RangeCheck shots=%d hits=%d moved=%d"), Shots, Hits, bMoved);
     }
@@ -229,7 +231,37 @@ void ARangeController::PlayerTick(float DeltaTime)
         RangePawn->GetMovementComponent()->StopMovementImmediately();
         SetControlRotation(FRotator::ZeroRotator);
         Shots = Hits = 0;
+        HeadHits = 0;
+        TargetPhase = 0;
         MarkerTime = 0;
+    }
+    const bool bToggleTarget = WasInputKeyJustPressed(EKeys::T);
+    if (bToggleTarget) TargetSpeed = (TargetSpeed + 1) % 3;
+    if (TargetSpeed || bToggleTarget)
+    {
+        ARangeMode* Mode = GetWorld()->GetAuthGameMode<ARangeMode>();
+        AActor* Target = Mode ? Mode->CenterTarget.Get() : nullptr;
+        if (Target)
+        {
+            if (!TargetSpeed) TargetPhase = 0;
+            else if (!WasInputKeyJustPressed(EKeys::R))
+                TargetPhase += DeltaTime * (TargetSpeed == 1 ? 1.5 : 3.0);
+            const double Offset = 200 * FMath::Sin(TargetPhase);
+            Target->SetActorLocation(FVector(1000, Offset, 160));
+            if (bCheck && (CheckFrame == 172 || CheckFrame == 180 || CheckFrame == 182))
+            {
+                bAimValid &= TargetSpeed == (CheckFrame == 172 ? 1 : CheckFrame == 180 ? 2 : 0);
+                bAimValid &= TargetSpeed ? Offset != 0 : Offset == 0;
+                for (double Height : {160., 115.})
+                {
+                    FHitResult TestHit;
+                    GetWorld()->LineTraceSingleByChannel(TestHit, FVector(900, Offset, Height),
+                        FVector(1100, Offset, Height), ECC_Visibility);
+                    bAimValid &= TestHit.GetActor() && TestHit.GetActor()->ActorHasTag(Height == 160 ? TEXT("Head") : TEXT("Torso"));
+                }
+            }
+        }
+        else if (bCheck) bAimValid = false;
     }
     if (WasInputKeyJustPressed(EKeys::One)) ConsoleCommand(TEXT("r.AntiAliasingMethod 0"));
     if (WasInputKeyJustPressed(EKeys::Two)) ConsoleCommand(TEXT("r.AntiAliasingMethod 1"));
@@ -273,6 +305,7 @@ void ARangeController::Shoot(int32 Index)
             || (Shots == 6 && Zone == TEXT("Miss"));
     }
     if (bHit) ++Hits;
+    if (Zone == TEXT("Head")) ++HeadHits;
     MarkerTime = bHit ? 0.16f : 0.f;
     if (bRecording)
     {

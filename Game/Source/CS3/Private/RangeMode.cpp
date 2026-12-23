@@ -34,6 +34,7 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
         return;
     }
 
+    bool bCenterLane = false;
     auto Part = [&](FVector Position, FVector Size, FColor Color, FName Zone = NAME_None)
     {
         AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(Position, FRotator::ZeroRotator);
@@ -50,6 +51,12 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
         {
             Actor->Tags.Add(TEXT("Dummy"));
             Actor->Tags.Add(Zone);
+            if (bCenterLane)
+            {
+                Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+                if (Zone == TEXT("Head")) CenterTarget = Actor;
+                else Actor->AttachToActor(CenterTarget.Get(), FAttachmentTransformRules::KeepWorldTransform);
+            }
         }
     };
 
@@ -83,7 +90,8 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
         Part({1750, Panel, 135}, {20, 186, 270}, Steel);
         Part({1738, Panel, 135}, {6, 166, 250}, Paint);
         Part({1733, Panel, 239}, {6, 70, 9}, Amber);
-        const double X = Y == 0 ? 1000 : 1400;
+        bCenterLane = Y == 0;
+        const double X = bCenterLane ? 1000 : 1400;
         Part({X, Lane, 160}, {31, 31, 31}, Orange, TEXT("Head"));
         Part({X, Lane, 115}, {28, 46, 60}, Orange, TEXT("Torso"));
         Part({X, Lane, 78}, {28, 40, 14}, Steel, TEXT("Hip"));

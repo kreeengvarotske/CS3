@@ -26,11 +26,13 @@ void ARangeHUD::DrawHUD()
     }
 
     UFont* Font = GEngine->GetMediumFont();
-    DrawRect(Ink, 24, 24, 244, 62);
-    DrawRect(Mint, 24, 24, 3, 62);
+    DrawRect(Ink, 24, 24, 244, 92);
+    DrawRect(Mint, 24, 24, 3, 92);
     DrawText(TEXT("CS3   /   RANGE 01"), Mint, 40, 32, Font, 1.15f);
     DrawText(FString::Printf(TEXT("HITS   %d     /     SHOTS   %d"), PC->Hits, PC->Shots),
         FLinearColor::White, 40, 58, Font);
+    const TCHAR* Motion = PC->TargetSpeed == 0 ? TEXT("STATIC") : PC->TargetSpeed == 1 ? TEXT("SLOW") : TEXT("FAST");
+    DrawText(FString::Printf(TEXT("T   %s       HEAD   %d"), Motion, PC->HeadHits), Amber, 40, 87, Font);
     const float StatsX = Canvas->SizeX - 260;
     DrawRect(Ink, StatsX - 16, 24, 252, 92);
     const FString Rate = PC->DisplayFPS > 0 ? FString::Printf(TEXT("%d FPS"), PC->DisplayFPS) : TEXT("-- FPS");

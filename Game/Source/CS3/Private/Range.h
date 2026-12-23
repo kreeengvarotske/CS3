@@ -30,6 +30,7 @@ public:
     ARangeMode();
     virtual void RestartPlayer(AController* NewPlayer) override;
     virtual void InitGame(const FString& Map, const FString& Options, FString& Error) override;
+    TWeakObjectPtr<AActor> CenterTarget;
 };
 
 UCLASS()
@@ -47,6 +48,9 @@ public:
 
     int32 Shots = 0;
     int32 Hits = 0;
+    int32 HeadHits = 0;
+    int32 TargetSpeed = 0;
+    double TargetPhase = 0;
     float MarkerTime = 0;
     float Sensitivity = 0.05f;
     bool bRecording = false;
