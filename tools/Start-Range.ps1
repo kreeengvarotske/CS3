@@ -2,6 +2,8 @@
 param(
     [string] $Engine = 'D:\CS3\Engine\UE_5.9',
     [switch] $Check,
+    [ValidateRange(0.001, 0.5)]
+    [double] $Sensitivity = 0.05,
     [ValidateRange(0, 1000)]
     [int] $MaxFPS = 0
 )
@@ -20,6 +22,7 @@ if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)" }
 $options = @($project, '-game', '-dx11', '-culture=en', '-NoLiveCoding', '-windowed',
     '-ResX=1280', '-ResY=720', '-nosplash', '-nop4', "-ExecCmds=t.MaxFPS $MaxFPS")
 if (!$Check) {
+    $options += "-RangeSensitivity=$($Sensitivity.ToString([Globalization.CultureInfo]::InvariantCulture))"
     & $editor @options
     if ($LASTEXITCODE -ne 0) { throw "Range exited with code $LASTEXITCODE" }
     return
@@ -30,6 +33,10 @@ $options += @('-RangeCheck', '-unattended', '-RenderOffscreen', '-nosound', "-ab
 & $editor @options
 if ($LASTEXITCODE -ne 0) { throw "Unreal failed ($LASTEXITCODE). See $log" }
 $lines = Get-Content -LiteralPath $log
+$limits = @($lines | ForEach-Object { if ($_ -match 'LogTemp: Display: RangeCap (\d+)$') { [int]$Matches[1] } })
+if ($limits.Count -ne 4 -or (($limits | Sort-Object) -join ',') -ne '0,60,120,240') {
+    throw "F6 did not cycle through all limits. See $log"
+}
 if (!($lines -match 'LogTemp: Display: RangeCheck PASS') -or ($lines -match ': Error:')) {
     throw "Range verification failed. See $log"
 }
@@ -43,5 +50,20 @@ if (($shots.Zone -join ',') -ne 'Head,Torso,Miss' -or ($shots.Sample -join ',') 
 }
 $stats = & "$PSScriptRoot\Measure-FrameTime.ps1" -Path "$base-frames.csv"
 if ($stats.Frames -ne 120) { throw "Expected 120 frames. See $base-frames.csv" }
+$rows = Import-Csv -LiteralPath "$base-frames.csv"
+foreach ($shot in $shots) {
+    if ($rows[([int]$shot.Sample - 1)].Frame -ne $shot.Frame) { throw 'Shot and input frames differ' }
+}
+foreach ($row in $rows) {
+    if ([Math]::Abs([double]$row.MaxFPS - $MaxFPS) -gt 0.01) { throw 'Unexpected frame limit' }
+    if ([Math]::Abs([double]$row.MouseX * [double]$row.DegreesPerUnit - [double]$row.YawDelta) -gt 0.0001 -or
+        [Math]::Abs([double]$row.MouseY * [double]$row.DegreesPerUnit - [double]$row.PitchDelta) -gt 0.0001) {
+        throw "Unexpected rotation at frame $($row.Frame)"
+    }
+}
+$fine = @($rows | Where-Object { [double]$_.MouseX -eq -10 })
+if ($fine.Count -ne 8 -or ($fine | Where-Object { [Math]::Abs([double]$_.YawDelta + 0.51) -gt 0.0001 })) {
+    throw 'Fine sensitivity check failed'
+}
 Write-Host "RangeCheck PASS. Measurements: $base"
 $stats

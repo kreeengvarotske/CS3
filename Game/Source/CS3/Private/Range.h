@@ -6,6 +6,19 @@
 #include "GameFramework/PlayerController.h"
 #include "Range.generated.h"
 
+struct FRangeInputSample
+{
+    uint64 Frame = 0;
+    float FrameMs = 0;
+    float MouseX = 0;
+    float MouseY = 0;
+    float DegreesPerUnit = 0;
+    double YawDelta = 0;
+    double PitchDelta = 0;
+    float MaxFPS = 0;
+    int32 AA = 0;
+};
+
 UCLASS()
 class ARangeMode : public AGameModeBase
 {
@@ -34,6 +47,8 @@ public:
     bool bRecording = false;
     FString Status;
     float FrameMs = 0;
+    float MaxFPS = 0;
+    int32 AA = 0;
 
 private:
     void Shoot();
@@ -46,7 +61,8 @@ private:
     bool bMoved = false;
     bool bAimValid = true;
     double LastTime = 0;
-    TArray<double> Samples;
+    FRangeInputSample CurrentInput;
+    TArray<FRangeInputSample> Samples;
     TArray<FString> ShotRows;
 };
 
