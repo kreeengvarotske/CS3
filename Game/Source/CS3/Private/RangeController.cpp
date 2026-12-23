@@ -5,6 +5,7 @@
 #include "GameFramework/PawnMovementComponent.h"
 #include "GameFramework/PlayerInput.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "InputKeyEventArgs.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -14,16 +15,28 @@ void ARangeController::BeginPlay()
     Super::BeginPlay();
     SetInputMode(FInputModeGameOnly());
     bCheck = FParse::Param(FCommandLine::Get(), TEXT("RangeCheck"));
+    float InitialSensitivity = 0;
+    if (!bCheck && FParse::Value(FCommandLine::Get(), TEXT("RangeSensitivity="), InitialSensitivity)
+        && FMath::IsFinite(InitialSensitivity))
+    {
+        Sensitivity = FMath::Clamp(InitialSensitivity, 0.001f, 0.5f);
+    }
 }
 
 void ARangeController::UpdateRotation(float DeltaTime)
 {
+    const FRotator Before = GetControlRotation();
     if (PlayerInput)
     {
-        RotationInput.Yaw += PlayerInput->GetRawKeyValue(EKeys::MouseX) * Sensitivity;
-        RotationInput.Pitch += PlayerInput->GetRawKeyValue(EKeys::MouseY) * Sensitivity;
+        CurrentInput.MouseX = PlayerInput->GetRawKeyValue(EKeys::MouseX);
+        CurrentInput.MouseY = PlayerInput->GetRawKeyValue(EKeys::MouseY);
+        RotationInput.Yaw += CurrentInput.MouseX * Sensitivity;
+        RotationInput.Pitch += CurrentInput.MouseY * Sensitivity;
     }
     Super::UpdateRotation(DeltaTime);
+    const FRotator Turn = (GetControlRotation() - Before).GetNormalized();
+    CurrentInput.YawDelta = Turn.Yaw;
+    CurrentInput.PitchDelta = Turn.Pitch;
 }
 
 void ARangeController::InjectCheckInput(float DeltaTime)
@@ -54,16 +67,29 @@ void ARangeController::InjectCheckInput(float DeltaTime)
         Key(EKeys::LeftMouseButton, IE_Pressed);
         break;
     case 100: Key(EKeys::W, IE_Pressed); break;
+    case 110: Key(EKeys::Right, IE_Pressed); break;
+    case 111: Key(EKeys::Right, IE_Released); break;
+    case 120: Key(EKeys::Left, IE_Pressed); break;
+    case 121: Key(EKeys::Left, IE_Released); break;
     case 130: Key(EKeys::W, IE_Released); break;
     case 161: Key(EKeys::R, IE_Pressed); break;
     case 162: Key(EKeys::R, IE_Released); break;
+    case 185: case 188: case 191: case 194: Key(EKeys::F6, IE_Pressed); break;
+    case 186: case 189: case 192: case 195: Key(EKeys::F6, IE_Released); break;
     }
+    if (CheckFrame >= 112 && CheckFrame < 120) Axis(EKeys::MouseX, -10);
 }
 
 void ARangeController::PlayerTick(float DeltaTime)
 {
     if (bCheck) InjectCheckInput(DeltaTime);
+    CurrentInput = {};
+    CurrentInput.DegreesPerUnit = Sensitivity;
     Super::PlayerTick(DeltaTime);
+    static const auto* Cap = IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"));
+    static const auto* Method = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod"));
+    MaxFPS = Cap->GetFloat();
+    AA = Method->GetInt();
     MarkerTime = FMath::Max(0.f, MarkerTime - DeltaTime);
     const double Now = FPlatformTime::Seconds();
     if (LastTime > 0 && Now > LastTime)
@@ -71,7 +97,11 @@ void ARangeController::PlayerTick(float DeltaTime)
         FrameMs = (Now - LastTime) * 1000;
         if (bRecording)
         {
-            Samples.Add(FrameMs);
+            CurrentInput.Frame = GFrameCounter;
+            CurrentInput.FrameMs = FrameMs;
+            CurrentInput.MaxFPS = MaxFPS;
+            CurrentInput.AA = AA;
+            Samples.Add(CurrentInput);
             if (Samples.Num() >= 120000) SaveCapture();
         }
     }
@@ -86,6 +116,10 @@ void ARangeController::PlayerTick(float DeltaTime)
         UE_LOG(LogTemp, Display, TEXT("RangeCheck shots=%d hits=%d moved=%d"), Shots, Hits, bMoved);
     }
     if (bCheck && CheckFrame == 180) ConsoleCommand(TEXT("Shot"));
+    if (bCheck && (CheckFrame == 186 || CheckFrame == 189 || CheckFrame == 192 || CheckFrame == 195))
+    {
+        UE_LOG(LogTemp, Display, TEXT("RangeCap %.0f"), MaxFPS);
+    }
     if (bCheck && CheckFrame == 200)
     {
         const bool bPassed = bAimValid && bMoved && Shots == 0 && RangePawn
@@ -101,8 +135,14 @@ void ARangeController::PlayerTick(float DeltaTime)
     RangePawn->AddMovementInput(Heading.RotateVector(FVector::RightVector),
         int(IsInputKeyDown(EKeys::D)) - int(IsInputKeyDown(EKeys::A)));
     if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) bFire = true;
-    if (WasInputKeyJustPressed(EKeys::Up)) Sensitivity = FMath::Min(0.5f, Sensitivity + 0.005f);
-    if (WasInputKeyJustPressed(EKeys::Down)) Sensitivity = FMath::Max(0.005f, Sensitivity - 0.005f);
+    const int32 Coarse = int(WasInputKeyJustPressed(EKeys::Up)) - int(WasInputKeyJustPressed(EKeys::Down));
+    const int32 Fine = int(WasInputKeyJustPressed(EKeys::Right)) - int(WasInputKeyJustPressed(EKeys::Left));
+    Sensitivity = FMath::Clamp(Sensitivity + Coarse * 0.005f + Fine * 0.001f, 0.001f, 0.5f);
+    if (WasInputKeyJustPressed(EKeys::F6))
+    {
+        const int32 NextCap = MaxFPS <= 0 ? 60 : MaxFPS < 120 ? 120 : MaxFPS < 240 ? 240 : 0;
+        ConsoleCommand(FString::Printf(TEXT("t.MaxFPS %d"), NextCap));
+    }
     if (WasInputKeyJustPressed(EKeys::R))
     {
         RangePawn->TeleportTo(FVector(0, 0, 94), FRotator::ZeroRotator);
@@ -173,8 +213,14 @@ void ARangeController::SaveCapture()
     bRecording = false;
     const FString Folder = FPaths::ProjectSavedDir() / TEXT("Measurements");
     const FString Base = Folder / FDateTime::UtcNow().ToString(TEXT("%Y%m%d-%H%M%S-%s"));
-    FString Frames(TEXT("FrameTimeMs\n"));
-    for (double Ms : Samples) Frames += FString::Printf(TEXT("%.6f\n"), Ms);
+    FString Frames(TEXT("FrameTimeMs,Frame,MouseX,MouseY,DegreesPerUnit,YawDelta,PitchDelta,MaxFPS,AA\n"));
+    Frames.Reserve(80 * Samples.Num());
+    for (const FRangeInputSample& Sample : Samples)
+    {
+        Frames += FString::Printf(TEXT("%.6f,%llu,%.6f,%.6f,%.8f,%.8f,%.8f,%.2f,%d\n"),
+            Sample.FrameMs, Sample.Frame, Sample.MouseX, Sample.MouseY, Sample.DegreesPerUnit,
+            Sample.YawDelta, Sample.PitchDelta, Sample.MaxFPS, Sample.AA);
+    }
     const bool bSaved = IFileManager::Get().MakeDirectory(*Folder, true)
         && FFileHelper::SaveStringToFile(Frames, *(Base + TEXT("-frames.csv")))
         && FFileHelper::SaveStringArrayToFile(ShotRows, *(Base + TEXT("-shots.csv")));

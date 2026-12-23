@@ -31,13 +31,18 @@ void ARangeHUD::DrawHUD()
     DrawText(TEXT("CS3   /   RANGE 01"), Mint, 40, 32, Font, 1.15f);
     DrawText(FString::Printf(TEXT("HITS   %d     /     SHOTS   %d"), PC->Hits, PC->Shots),
         FLinearColor::White, 40, 58, Font);
-    DrawRect(Ink, Canvas->SizeX - 240, 24, 216, 62);
+    DrawRect(Ink, Canvas->SizeX - 240, 24, 216, 86);
     DrawText(FString::Printf(TEXT("%.2f ms     SENS  %.3f"), PC->FrameMs, PC->Sensitivity),
         FLinearColor::White, Canvas->SizeX - 225, 34, Font);
-    DrawText(TEXT("K   CAPTURE    ") + PC->Status, PC->bRecording ? Amber : Mint,
+    const FString Limit = PC->MaxFPS > 0 ? FString::Printf(TEXT("%.0f"), PC->MaxFPS) : TEXT("OFF");
+    const TCHAR* Method = PC->AA == 0 ? TEXT("OFF") : PC->AA == 1 ? TEXT("FXAA") :
+        PC->AA == 2 ? TEXT("TAA") : TEXT("OTHER");
+    DrawText(FString::Printf(TEXT("F6   CAP  %s      AA  %s"), *Limit, Method), FLinearColor::White,
         Canvas->SizeX - 225, 58, Font);
-    DrawRect(Ink, 24, Canvas->SizeY - 58, 440, 34);
-    DrawText(TEXT("WASD   MOVE      LMB   FIRE      R   RESET      UP / DOWN   SENS"),
+    DrawText(TEXT("K   CAPTURE    ") + PC->Status, PC->bRecording ? Amber : Mint,
+        Canvas->SizeX - 225, 82, Font);
+    DrawRect(Ink, 24, Canvas->SizeY - 58, 498, 34);
+    DrawText(TEXT("WASD   MOVE      LMB   FIRE      R   RESET      ARROWS   SENS      L/R   FINE"),
         FLinearColor::White, 38, Canvas->SizeY - 49, Font);
     DrawRect(Ink, Canvas->SizeX - 268, Canvas->SizeY - 58, 244, 34);
     DrawText(TEXT("AA     1   OFF      2   FXAA      3   TAA"),
