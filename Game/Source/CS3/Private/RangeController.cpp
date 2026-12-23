@@ -18,6 +18,8 @@ void ARangeController::BeginPlay()
     Super::BeginPlay();
     SetInputMode(FInputModeGameOnly());
     bCheck = FParse::Param(FCommandLine::Get(), TEXT("RangeCheck"));
+    if (!bCheck && FParse::Param(FCommandLine::Get(), TEXT("RangeBench")))
+        BenchmarkStart = FPlatformTime::Seconds();
     float InitialSensitivity = 0;
     if (!bCheck && FParse::Value(FCommandLine::Get(), TEXT("RangeSensitivity="), InitialSensitivity)
         && FMath::IsFinite(InitialSensitivity))
@@ -146,9 +148,19 @@ void ARangeController::PlayerTick(float DeltaTime)
     AA = Method->GetInt();
     MarkerTime = FMath::Max(0.f, MarkerTime - DeltaTime);
     const double Now = FPlatformTime::Seconds();
+    if (LastTime == 0) WindowStart = Now;
     if (LastTime > 0 && Now > LastTime)
     {
         FrameMs = (Now - LastTime) * 1000;
+        ++FrameCount;
+        const double Elapsed = Now - WindowStart;
+        if (Elapsed >= 0.25)
+        {
+            DisplayFPS = FMath::RoundToInt(FrameCount / Elapsed);
+            if (bCheck) UE_LOG(LogTemp, Display, TEXT("RangeFPS %d intervals=%d end=%d"), DisplayFPS, FrameCount, CheckFrame);
+            FrameCount = 0;
+            WindowStart = Now;
+        }
         if (bRecording)
         {
             CurrentInput.Frame = GFrameCounter;
@@ -160,6 +172,21 @@ void ARangeController::PlayerTick(float DeltaTime)
         }
     }
     LastTime = Now;
+    if (BenchmarkStart > 0)
+    {
+        if (!bRecording && Now - BenchmarkStart >= 3)
+        {
+            StartCapture();
+            BenchmarkStart = Now;
+        }
+        else if (bRecording && Now - BenchmarkStart >= 12)
+        {
+            SaveCapture();
+            BenchmarkStart = 0;
+            ConsoleCommand(TEXT("Quit"));
+        }
+        return;
+    }
     ACharacter* RangePawn = GetCharacter();
     if (bCheck && CheckFrame == 130 && RangePawn)
         bMoved = RangePawn->GetActorLocation().X > 1;

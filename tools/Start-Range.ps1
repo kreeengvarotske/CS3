@@ -2,6 +2,8 @@
 param(
     [string] $Engine = 'D:\CS3\Engine\UE_5.9',
     [switch] $Check,
+    [switch] $Benchmark,
+    [switch] $LowEffects,
     [switch] $ClickProbe,
     [switch] $AutoRecord,
     [ValidateRange(0.001, 0.5)]
@@ -11,6 +13,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Benchmark -and ($Check -or $AutoRecord -or $ClickProbe)) {
+    throw 'Run -Benchmark separately from -Check, -AutoRecord and -ClickProbe.'
+}
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
 $build = Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat'
@@ -21,9 +26,14 @@ if (!(Test-Path -LiteralPath $build) -or !(Test-Path -LiteralPath $editor)) {
 & $build CS3Editor Win64 Development "-Project=$project" -WaitMutex
 if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)" }
 
+$commands = "t.MaxFPS $MaxFPS"
+if ($Benchmark) { $commands += ',r.ScreenPercentage 100' }
+if ($LowEffects) {
+    $commands += ',r.AmbientOcclusionLevels 0,r.SSR.Quality 0,r.DepthOfFieldQuality 0,r.LensFlareQuality 0,r.MotionBlurQuality 0,r.SceneColorFringeQuality 0'
+}
 $options = @($project, '-game', '-dx11', '-culture=en', '-NoLiveCoding', '-windowed',
-    '-ResX=1280', '-ResY=720', '-nosplash', '-nop4', "-ExecCmds=t.MaxFPS $MaxFPS")
-if (!$Check) {
+    '-ResX=1280', '-ResY=720', '-nosplash', '-nop4', "-ExecCmds=$commands")
+if (!$Check -and !$Benchmark) {
     if ($ClickProbe) { $options += '-ClickProbe' }
     if ($AutoRecord) { $options += '-RangeAutoRecord' }
     $options += "-RangeSensitivity=$($Sensitivity.ToString([Globalization.CultureInfo]::InvariantCulture))"
@@ -33,10 +43,23 @@ if (!$Check) {
 }
 
 $log = Join-Path $game "Saved\Logs\RangeCheck-$([guid]::NewGuid()).log"
-$options += @('-RangeCheck', '-unattended', '-RenderOffscreen', '-nosound', "-abslog=$log")
+$mode = if ($Benchmark) { '-RangeBench' } else { '-RangeCheck' }
+$options += @($mode, '-unattended', '-RenderOffscreen', '-nosound', "-abslog=$log")
 & $editor @options
 if ($LASTEXITCODE -ne 0) { throw "Unreal failed ($LASTEXITCODE). See $log" }
 $lines = Get-Content -LiteralPath $log
+if ($Benchmark) {
+    $capture = $lines | Select-String 'Capture SAVED: (\d+) samples (.+)$' | Select-Object -Last 1
+    if (!$capture -or ($lines -match ': Error:')) { throw "Benchmark failed. See $log" }
+    $path = $capture.Matches[0].Groups[2].Value + '-frames.csv'
+    $stats = & "$PSScriptRoot\Measure-FrameTime.ps1" -Path $path
+    if ($stats.Frames -ne [int]$capture.Matches[0].Groups[1].Value -or $stats.Seconds -lt 11.99) {
+        throw "Incomplete benchmark. See $path"
+    }
+    Write-Host "LowEffects=$LowEffects MaxFPS=$MaxFPS Measurements=$path"
+    $stats
+    return
+}
 $limits = @($lines | ForEach-Object { if ($_ -match 'LogTemp: Display: RangeCap (\d+)$') { [int]$Matches[1] } })
 if ($limits.Count -ne 4 -or (($limits | Sort-Object) -join ',') -ne '0,60,120,240') {
     throw "F6 did not cycle through all limits. See $log"

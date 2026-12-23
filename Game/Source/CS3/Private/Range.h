@@ -52,6 +52,7 @@ public:
     bool bRecording = false;
     FString Status;
     float FrameMs = 0;
+    int32 DisplayFPS = 0;
     float MaxFPS = 0;
     int32 AA = 0;
 
@@ -67,10 +68,13 @@ private:
     int32 PendingY = 0;
     bool bStopAfterCamera = false;
     bool bCheck = false;
+    double BenchmarkStart = 0;
     int32 CheckFrame = 0;
     bool bMoved = false;
     bool bAimValid = true;
     double LastTime = 0;
+    double WindowStart = 0;
+    int32 FrameCount = 0;
     FRangeInputSample CurrentInput;
     TArray<FRangeInputSample> Samples;
     TArray<FString> ShotRows;

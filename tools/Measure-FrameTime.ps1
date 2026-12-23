@@ -31,8 +31,12 @@ if ($count % 2 -eq 0) {
 
 # Nearest rank uses one-based positions.
 $rank = [int][Math]::Ceiling(0.99 * $count)
+$total = ($samples | Measure-Object -Sum).Sum
 [pscustomobject]@{
     Frames = $count
+    Seconds = $total / 1000
+    AverageFPS = 1000 * $count / $total
     MedianMs = $median
     P99Ms = $samples[$rank - 1]
+    MaxMs = $samples[$count - 1]
 }

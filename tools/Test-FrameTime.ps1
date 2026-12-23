@@ -10,6 +10,10 @@ try {
     }
     Assert-FrameStats @('4.25') 4.25 4.25
     Assert-FrameStats @(9, 2, 4) 4 9
+    $stats = & "$PSScriptRoot/Measure-FrameTime.ps1" -Path $file
+    if ($stats.AverageFPS -ne 200 -or $stats.Seconds -ne 0.015 -or $stats.MaxMs -ne 9) {
+        throw "Unexpected elapsed time, rate or maximum: $stats"
+    }
     Assert-FrameStats (100..1) 50.5 99
     foreach ($bad in @('0', '-1', 'NaN', 'Infinity', 'n/a')) {
         try {
