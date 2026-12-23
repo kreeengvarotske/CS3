@@ -1,4 +1,6 @@
 #include "Range.h"
+#include "RangeClickProbe.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
@@ -36,6 +38,7 @@ bool ARangeController::InputKey(const FInputKeyEventArgs& Params)
 
 void ARangeController::FlushPressedKeys()
 {
+    if (ClickProbe) ClickProbe->Reset();
     PendingX = PendingY = PendingShots = 0;
     Super::FlushPressedKeys();
 }
@@ -43,6 +46,7 @@ void ARangeController::FlushPressedKeys()
 void ARangeController::UpdateRotation(float DeltaTime)
 {
     const FRotator Before = GetControlRotation();
+    RotationBeforeInput = Before;
     if (PlayerInput)
     {
         CurrentInput.MouseX = PlayerInput->GetRawKeyValue(EKeys::MouseX);
@@ -62,10 +66,15 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     const auto Device = FInputDeviceId::CreateFromInternalId(0);
     auto Key = [&](FKey Button, EInputEvent Event)
     {
+        // Deliberately omit the final probe press to exercise unmatched data.
+        if (ClickProbe && CheckFrame != 150 && Button == EKeys::LeftMouseButton
+            && (Event == IE_Pressed || Event == IE_DoubleClick))
+            ClickProbe->Press();
         InputKey(FInputKeyEventArgs(nullptr, Device, Button, Event, FPlatformTime::Cycles64()));
     };
     auto Axis = [&](FKey Button, float Delta)
     {
+        if (ClickProbe) ClickProbe->Move(Button == EKeys::MouseX ? Delta : 0, Button == EKeys::MouseY ? Delta : 0);
         InputKey(FInputKeyEventArgs(nullptr, Device, Button, Delta, DeltaTime, 1, FPlatformTime::Cycles64()));
     };
     switch (CheckFrame)
@@ -208,13 +217,14 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
     Super::UpdateCameraManager(DeltaSeconds);
     if (PlayerCameraManager && GetPawn())
     {
-        for (int32 Index = 0; Index < PendingShots; ++Index) Shoot();
+        for (int32 Index = 0; Index < PendingShots; ++Index) Shoot(Index);
     }
+    if (ClickProbe) ClickProbe->Reset();
     PendingShots = 0;
     if (bStopAfterCamera) SaveCapture();
 }
 
-void ARangeController::Shoot()
+void ARangeController::Shoot(int32 Index)
 {
     const FVector Origin = PlayerCameraManager->GetCameraLocation();
     const FVector Aim = PlayerCameraManager->GetCameraRotation().Vector();
@@ -238,9 +248,32 @@ void ARangeController::Shoot()
     if (bRecording)
     {
         const FVector Point = Hit.ImpactPoint;
-        ShotRows.Add(FString::Printf(TEXT("%d,%llu,%.3f,%.3f,%.3f,%.7f,%.7f,%.7f,%s,%.3f,%.3f,%.3f"),
+        FString Row = FString::Printf(TEXT("%d,%llu,%.3f,%.3f,%.3f,%.7f,%.7f,%.7f,%s,%.3f,%.3f,%.3f"),
             Samples.Num(), GFrameCounter, Origin.X, Origin.Y, Origin.Z, Aim.X, Aim.Y, Aim.Z,
-            *Zone, Point.X, Point.Y, Point.Z));
+            *Zone, Point.X, Point.Y, Point.Z);
+        const FRangeClick* Click = ClickProbe ? ClickProbe->Match(Index, PendingShots,
+            CurrentInput.MouseX, CurrentInput.MouseY) : nullptr;
+        if (Click && Samples.Num() > 0 && !WasInputKeyJustPressed(EKeys::R))
+        {
+            FRotator AtPress = RotationBeforeInput;
+            AtPress.Yaw += Click->Delta.X * CurrentInput.DegreesPerUnit;
+            AtPress.Pitch = FMath::Clamp(FRotator::NormalizeAxis(AtPress.Pitch) +
+                Click->Delta.Y * CurrentInput.DegreesPerUnit, double(PlayerCameraManager->ViewPitchMin),
+                double(PlayerCameraManager->ViewPitchMax));
+            FHitResult ProbeHit;
+            GetWorld()->LineTraceSingleByChannel(ProbeHit, Origin, Origin + AtPress.Vector() * 10000,
+                ECC_Visibility, Params);
+            const AActor* ProbeTarget = ProbeHit.GetActor();
+            const FString ProbeZone = ProbeTarget && ProbeTarget->ActorHasTag(TEXT("Dummy"))
+                ? ProbeTarget->Tags.Last().ToString() : TEXT("Miss");
+            Row += FString::Printf(TEXT(",%s,%.6f,%.6f,%.6f,%s"), bCheck ? TEXT("Synthetic") : TEXT("Slate"),
+                Click->TimeMs, FRotator::NormalizeAxis(AtPress.Yaw), AtPress.Pitch, *ProbeZone);
+        }
+        else
+        {
+            Row += ClickProbe ? TEXT(",Unmatched,,,,") : TEXT(",Off,,,,");
+        }
+        ShotRows.Add(MoveTemp(Row));
     }
 }
 
@@ -248,13 +281,25 @@ void ARangeController::StartCapture()
 {
     Samples.Reset();
     ShotRows.Reset();
-    ShotRows.Add(TEXT("Sample,Frame,X,Y,Z,AimX,AimY,AimZ,Zone,ImpactX,ImpactY,ImpactZ"));
+    ShotRows.Add(TEXT("Sample,Frame,X,Y,Z,AimX,AimY,AimZ,Zone,ImpactX,ImpactY,ImpactZ,Probe,PressMs,PressYaw,PressPitch,PressZone"));
+    if (bCheck)
+    {
+        ClickProbe = MakeShared<FRangeClickProbe>(nullptr);
+    }
+    else if (IsLocalController() && FSlateApplication::IsInitialized() && FParse::Param(FCommandLine::Get(), TEXT("ClickProbe")))
+    {
+        ClickProbe = MakeShared<FRangeClickProbe>(GetWorld()->GetGameViewport());
+        if (!FSlateApplication::Get().RegisterInputPreProcessor(ClickProbe)) ClickProbe.Reset();
+    }
     bRecording = true;
     Status = TEXT("REC");
 }
 
 void ARangeController::SaveCapture()
 {
+    if (ClickProbe && !bCheck && FSlateApplication::IsInitialized())
+        FSlateApplication::Get().UnregisterInputPreProcessor(ClickProbe);
+    ClickProbe.Reset();
     bRecording = false;
     bStopAfterCamera = false;
     const FString Folder = FPaths::ProjectSavedDir() / TEXT("Measurements");

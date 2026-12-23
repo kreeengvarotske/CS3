@@ -2,6 +2,7 @@
 param(
     [string] $Engine = 'D:\CS3\Engine\UE_5.9',
     [switch] $Check,
+    [switch] $ClickProbe,
     [ValidateRange(0.001, 0.5)]
     [double] $Sensitivity = 0.05,
     [ValidateRange(0, 1000)]
@@ -22,6 +23,7 @@ if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)" }
 $options = @($project, '-game', '-dx11', '-culture=en', '-NoLiveCoding', '-windowed',
     '-ResX=1280', '-ResY=720', '-nosplash', '-nop4', "-ExecCmds=t.MaxFPS $MaxFPS")
 if (!$Check) {
+    if ($ClickProbe) { $options += '-ClickProbe' }
     $options += "-RangeSensitivity=$($Sensitivity.ToString([Globalization.CultureInfo]::InvariantCulture))"
     & $editor @options
     if ($LASTEXITCODE -ne 0) { throw "Range exited with code $LASTEXITCODE" }
@@ -45,6 +47,13 @@ if (!$capture) { throw "Capture missing. See $log" }
 $name = Split-Path -Leaf $capture.Matches[0].Groups[1].Value
 $base = Join-Path $game "Saved\Measurements\$name"
 $shots = Import-Csv -LiteralPath "$base-shots.csv"
+if (($shots.PressZone -join ',') -ne 'Head,Torso,Miss,Miss,Head,' -or
+    ($shots.Probe -join ',') -ne 'Synthetic,Synthetic,Synthetic,Synthetic,Synthetic,Unmatched' -or
+    [Math]::Abs([double]$shots[3].PressYaw - 4) -gt 0.0001 -or
+    [Math]::Abs([double]$shots[4].PressYaw) -gt 0.0001 -or
+    [double]$shots[3].PressMs -gt [double]$shots[4].PressMs) {
+    throw "Click probe mismatch. See $base-shots.csv"
+}
 if (($shots.Zone -join ',') -ne 'Head,Torso,Miss,Head,Head,Miss' -or ($shots.Sample -join ',') -ne '20,40,60,65,65,120') {
     throw "Unexpected shot results. See $base-shots.csv"
 }

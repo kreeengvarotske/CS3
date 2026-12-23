@@ -56,7 +56,9 @@ public:
     int32 AA = 0;
 
 private:
-    void Shoot();
+    void Shoot(int32 Index);
+    TSharedPtr<class FRangeClickProbe> ClickProbe;
+    FRotator RotationBeforeInput;
     void InjectCheckInput(float DeltaTime);
     void StartCapture();
     void SaveCapture();
