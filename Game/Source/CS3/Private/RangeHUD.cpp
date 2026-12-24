@@ -54,7 +54,10 @@ void ARangeHUD::DrawHUD()
     DrawText(FString::Printf(TEXT("T   %s       HEAD   %d"), Motion, PC->HeadHits), Amber, 40, 87, Font);
     if (PC->BurstShots > 0)
     {
-        DrawRect(Ink, 24, 122, 244, 50);
+        DrawRect(Ink, 24, 122, 244, 75);
+        const FString HP = PC->LastHealth >= 0 ? FString::FromInt(PC->LastHealth) : TEXT("--");
+        DrawText(FString::Printf(TEXT("DMG %d     HP %s     KOs %d"), PC->BurstDamage, *HP, PC->Eliminations),
+            PC->LastHealth == 0 ? Amber : FLinearColor::White, 40, 172, Font);
         DrawText(FString::Printf(TEXT("BURST   %d / %d"), PC->BurstHits, PC->BurstShots),
             FLinearColor::White, 40, 129, Font);
         DrawText(PC->LastZone, PC->LastZone == TEXT("HEAD") ? Amber : FLinearColor::White, 190, 129, Font);

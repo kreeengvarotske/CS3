@@ -284,7 +284,33 @@ void ARangeController::InjectCheckInput(float DeltaTime)
         bAimValid &= BurstSeconds >= 0.299 && BurstShots == 4 &&
             Magazine.Rounds == FRangeMagazine::Capacity - BurstShots;
         UE_LOG(LogTemp, Display, TEXT("Range burst shots=%d hits=%d"), BurstShots, BurstHits);
+        bAimValid &= Shots == 6;
+        Key(EKeys::R, IE_Pressed);
         StrafeStage = 14;
+    }
+    else if (StrafeStage == 14)
+    {
+        Key(EKeys::R, IE_Released);
+        StrafeStage = 15;
+    }
+    else if (StrafeStage == 15 && PlayerCharacter->GetCharacterMovement()->IsMovingOnGround())
+    {
+        Key(EKeys::LeftMouseButton, IE_Pressed);
+        StrafeStage = 16;
+    }
+    else if (StrafeStage == 16 && BurstShots == 4)
+    {
+        Key(EKeys::LeftMouseButton, IE_Released);
+        bAimValid &= Eliminations == 1 && LastHealth == 0 && BurstDamage == 100 &&
+            HeadHits == 1 && BurstHits == 1 && HitMask == 1 && HeadMask == 1;
+        UE_LOG(LogTemp, Display, TEXT("Range damage burst hits=%d hp=%d damage=%d KOs=%d"),
+            BurstHits, LastHealth, BurstDamage, Eliminations);
+        ConsoleCommand(TEXT("Shot"));
+        StrafeStage = 17;
+    }
+    else if (StrafeStage == 17)
+    {
+        StrafeStage = 18;
     }
 }
 
@@ -378,14 +404,16 @@ void ARangeController::PlayerTick(float DeltaTime)
         bAimValid &= bMoved && Shots == 0 && RangePawn
             && RangePawn->GetActorLocation().Size2D() < 1 && GetControlRotation().IsNearlyZero();
     }
-    if (bCheck && (StrafeStage == 14 || CheckFrame >= 8000))
+    if (bCheck && (StrafeStage == 18 || CheckFrame >= 8000))
     {
-        const bool bPassed = bAimValid && StrafeStage == 14 && Shots == 6;
+        const bool bPassed = bAimValid && StrafeStage == 18 && Shots == 4;
         UE_LOG(LogTemp, Display, TEXT("RangeCheck %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"));
         ConsoleCommand(TEXT("Quit"));
         return;
     }
     if (!RangePawn) return;
+    ARangeMode* Mode = GetWorld()->GetAuthGameMode<ARangeMode>();
+    if (Mode) Mode->UpdateDummies(DeltaTime);
 
     if (bCheck && (CheckFrame == 168 || CheckFrame == 171))
         bAimValid &= bCrouched == (CheckFrame == 168);
@@ -423,6 +451,9 @@ void ARangeController::PlayerTick(float DeltaTime)
         Shots = Hits = 0;
         HeadHits = 0;
         BurstHits = BurstShots = 0;
+        BurstDamage = Eliminations = 0;
+        LastHealth = -1;
+        if (Mode) Mode->ResetDummies();
         HitMask = HeadMask = 0;
         LastZone.Reset();
         Recoil = {};
@@ -436,7 +467,6 @@ void ARangeController::PlayerTick(float DeltaTime)
     if (bToggleTarget) TargetSpeed = (TargetSpeed + 1) % 3;
     if (TargetSpeed || bToggleTarget)
     {
-        ARangeMode* Mode = GetWorld()->GetAuthGameMode<ARangeMode>();
         AActor* Target = Mode ? Mode->CenterTarget.Get() : nullptr;
         if (Target)
         {
@@ -449,6 +479,10 @@ void ARangeController::PlayerTick(float DeltaTime)
             {
                 bAimValid &= TargetSpeed == (CheckFrame == 172 ? 1 : CheckFrame == 180 ? 2 : 0);
                 bAimValid &= TargetSpeed ? Offset != 0 : Offset == 0;
+                const bool bDamageValid = Mode->CheckDummies();
+                UE_LOG(LogTemp, Display, TEXT("Target damage speed=%d %s"), TargetSpeed,
+                    bDamageValid ? TEXT("PASS") : TEXT("FAIL"));
+                bAimValid &= bDamageValid;
                 for (double Height : {160., 115.})
                 {
                     FHitResult TestHit;
@@ -504,6 +538,8 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
                 {
                     Recoil.BurstShots = 0;
                     BurstHits = BurstShots = 0;
+                    BurstDamage = 0;
+                    LastHealth = -1;
                     HitMask = HeadMask = 0;
                 }
                 bNewBurstPending = false;
@@ -605,6 +641,16 @@ void ARangeController::Shoot(int32 Index)
             Row += ClickProbe && Index != INDEX_NONE ? TEXT(",Unmatched,,,,") : TEXT(",Off,,,,");
         }
         ShotRows.Add(MoveTemp(Row));
+    }
+    // Both aim traces must see the same target before a lethal shot hides it.
+    if (bHit && !bInputTest)
+    {
+        if (ARangeMode* Mode = GetWorld()->GetAuthGameMode<ARangeMode>())
+        {
+            const int32 Applied = Mode->HitDummy(Target, LastHealth);
+            BurstDamage += Applied;
+            if (Applied > 0 && LastHealth == 0) ++Eliminations;
+        }
     }
 }
 

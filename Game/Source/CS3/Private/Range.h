@@ -24,6 +24,14 @@ struct FRangeInputSample
     int32 AA = 0;
 };
 
+struct FRangeDummy
+{
+    TArray<TWeakObjectPtr<AActor>> Parts;
+    int32 Health = 100;
+    float RespawnTime = 0;
+    void SetActive(bool bActive);
+};
+
 UCLASS()
 class ARangeMode : public AGameModeBase
 {
@@ -33,6 +41,12 @@ public:
     virtual void RestartPlayer(AController* NewPlayer) override;
     virtual void InitGame(const FString& Map, const FString& Options, FString& Error) override;
     TWeakObjectPtr<AActor> CenterTarget;
+    int32 HitDummy(AActor* Part, int32& RemainingHealth);
+    void UpdateDummies(float DeltaTime);
+    void ResetDummies();
+    bool CheckDummies();
+private:
+    TArray<FRangeDummy> Dummies;
 };
 
 UCLASS()
@@ -52,6 +66,9 @@ public:
     int32 Hits = 0;
     int32 HeadHits = 0;
     int32 BurstHits = 0;
+    int32 BurstDamage = 0;
+    int32 Eliminations = 0;
+    int32 LastHealth = -1;
     int32 BurstShots = 0;
     FString LastZone;
     uint32 HitMask = 0;

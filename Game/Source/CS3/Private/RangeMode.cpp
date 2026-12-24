@@ -10,6 +10,74 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/Material.h"
 
+void FRangeDummy::SetActive(bool bActive)
+{
+    for (const auto& Part : Parts)
+    {
+        if (!Part.IsValid()) continue;
+        Part->SetActorHiddenInGame(!bActive);
+        Part->SetActorEnableCollision(bActive);
+    }
+    Health = bActive ? 100 : 0;
+    RespawnTime = bActive ? 0.f : 1.f;
+}
+
+int32 ARangeMode::HitDummy(AActor* Part, int32& RemainingHealth)
+{
+    for (FRangeDummy& Dummy : Dummies)
+    {
+        if (!Dummy.Health || !Dummy.Parts.Contains(Part)) continue;
+        int32 Damage = 36;
+        if (Part->ActorHasTag(TEXT("Head"))) Damage *= 4;
+        else if (Part->ActorHasTag(TEXT("Hip"))) Damage = Damage * 5 / 4;
+        else if (Part->ActorHasTag(TEXT("Leg"))) Damage = Damage * 3 / 4;
+        const int32 Applied = FMath::Min(Damage, Dummy.Health);
+        Dummy.Health -= Applied;
+        RemainingHealth = Dummy.Health;
+        if (Dummy.Health == 0) Dummy.SetActive(false);
+        return Applied;
+    }
+    return 0;
+}
+
+void ARangeMode::UpdateDummies(float DeltaTime)
+{
+    for (FRangeDummy& Dummy : Dummies)
+    {
+        if (Dummy.Health > 0) continue;
+        Dummy.RespawnTime -= DeltaTime;
+        if (Dummy.RespawnTime <= 0) Dummy.SetActive(true);
+    }
+}
+
+void ARangeMode::ResetDummies()
+{
+    for (FRangeDummy& Dummy : Dummies) Dummy.SetActive(true);
+}
+
+bool ARangeMode::CheckDummies()
+{
+    if (Dummies.Num() != 3 || !CenterTarget.IsValid()) return false;
+    const FVector Center = CenterTarget->GetActorLocation();
+    auto Trace = [&](double Height)
+    {
+        FHitResult Hit;
+        GetWorld()->LineTraceSingleByChannel(Hit, FVector(900, Center.Y, Height),
+            FVector(1100, Center.Y, Height), ECC_Visibility);
+        return Hit.GetActor();
+    };
+    int32 Health = 0;
+    bool bValid = HitDummy(Trace(115), Health) == 36 && Health == 64;
+    bValid &= HitDummy(Trace(78), Health) == 45 && Health == 19;
+    bValid &= HitDummy(Trace(115), Health) == 19 && Health == 0;
+    UpdateDummies(0.5f);
+    bValid &= !Trace(160) && !Trace(115) && Dummies[0].Health == 100 && Dummies[2].Health == 100;
+    UpdateDummies(0.5f);
+    bValid &= HitDummy(Trace(160), Health) == 100 && Health == 0;
+    ResetDummies();
+    return bValid && Trace(160) == CenterTarget.Get();
+}
+
 ARangeMode::ARangeMode()
 {
     DefaultPawnClass = ARangeCharacter::StaticClass();
@@ -52,9 +120,10 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
         {
             Actor->Tags.Add(TEXT("Dummy"));
             Actor->Tags.Add(Zone);
+            Dummies.Last().Parts.Add(Actor);
+            Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
             if (bCenterLane)
             {
-                Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
                 if (Zone == TEXT("Head")) CenterTarget = Actor;
                 else Actor->AttachToActor(CenterTarget.Get(), FAttachmentTransformRules::KeepWorldTransform);
             }
@@ -92,6 +161,7 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
         Part({1738, Panel, 135}, {6, 166, 250}, Paint);
         Part({1733, Panel, 239}, {6, 70, 9}, Amber);
         bCenterLane = Y == 0;
+        Dummies.AddDefaulted();
         const double X = bCenterLane ? 1000 : 1400;
         Part({X, Lane, 160}, {31, 31, 31}, Orange, TEXT("Head"));
         Part({X, Lane, 115}, {28, 46, 60}, Orange, TEXT("Torso"));
