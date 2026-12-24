@@ -59,6 +59,7 @@ try {
     $serverLog = Start-RangeNetworkPeer 'server' '/Engine/Maps/Entry?game=/Script/CS3.RangeNetMode' @(
         @('-server', "-port=$Port", '-MULTIHOME=127.0.0.1', '-NetRewindCheck', $serverMode) + $kitOption)
     Wait-RangeNetworkLog $serverLog "listening on port $Port\b" $processes[0]
+    Wait-RangeNetworkLog $serverLog 'Net arena server cover PASS' $processes[0]
     $profileA = @('-game', $clientMode)
     $profileB = @('-game', $clientMode)
     if ($Emulated) {
@@ -73,6 +74,8 @@ try {
     Wait-RangeNetworkLog $serverLog 'Net range joined slot=0' $processes[0]
     $clientB = Start-RangeNetworkPeer 'client-b' "127.0.0.1:$Port" $profileB
     if ($Bomb) {
+        Wait-RangeNetworkLog $clientA 'Net arena client cover PASS slot=0' $processes[1]
+        Wait-RangeNetworkLog $clientB 'Net arena client cover PASS slot=1' $processes[2]
         Wait-RangeNetworkLog $clientA 'Net bomb client PASS slot=0 score=1:1 reset=1' $processes[1]
         Wait-RangeNetworkLog $clientB 'Net bomb client PASS slot=1 score=1:1 reset=1' $processes[2]
         $defuseSeconds = if ($NoKit) { 10 } else { 5 }

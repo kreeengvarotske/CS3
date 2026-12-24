@@ -156,6 +156,10 @@ ARangeNetState::ARangeNetState()
     AddSurface(TEXT("Front"), FVector(3200, 0, 200), FVector(0.2, 18, 4));
     AddSurface(TEXT("LeftWall"), FVector(1000, -900, 200), FVector(44, 0.2, 4));
     AddSurface(TEXT("RightWall"), FVector(1000, 900, 200), FVector(44, 0.2, 4));
+    AddSurface(TEXT("AttackCover"), FVector(275, 160, 102), FVector(1.2, 1.2, 2.04));
+    AddSurface(TEXT("DefenseCover"), FVector(760, -190, 102), FVector(1.3, 1.25, 2.04));
+    AddSurface(TEXT("NorthCover"), FVector(665, 460, 100), FVector(2.5, 0.9, 2));
+    AddSurface(TEXT("SouthCover"), FVector(320, -470, 100), FVector(2.5, 0.9, 2));
     auto* SiteMark = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SiteA"));
     SiteMark->SetupAttachment(GetRootComponent());
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Disk(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
@@ -174,6 +178,36 @@ ARangeNetState::ARangeNetState()
     Sun->SetRelativeRotation(FRotator(-50, -30, 0));
     Sun->SetIntensity(4);
     Sun->SetCastShadows(false);
+}
+
+bool ARangeNetState::CheckArenaCover() const
+{
+    const FVector Start(760, -350, 115), End(760, -55, 115);
+    FHitResult Hit;
+    if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility) ||
+        !Hit.GetComponent() || Hit.GetComponent()->GetFName() != TEXT("DefenseCover"))
+        return false;
+
+    // A capsule behind the cover is reachable only if the wall trace is ignored.
+    FRangePose Target;
+    Target.Center = FVector(760, -75, 90);
+    Target.HalfHeight = 88;
+    Target.Radius = 34;
+    FVector Impact;
+    if (!Target.Intersect(Start, End, Impact) || Target.Intersect(Start, Hit.ImpactPoint, Impact))
+        return false;
+
+    const FCollisionShape PlayerShape = FCollisionShape::MakeCapsule(34, 88);
+    if (!GetWorld()->SweepSingleByChannel(Hit, FVector(760, -350, 92), FVector(760, -55, 92),
+        FQuat::Identity, ECC_Pawn, PlayerShape) || !Hit.GetComponent() || Hit.GetComponent()->GetFName() != TEXT("DefenseCover"))
+        return false;
+    for (double Lane : {-690., 690.})
+    {
+        if (GetWorld()->SweepSingleByChannel(Hit, FVector(5, Lane, 92), FVector(1400, Lane, 92),
+            FQuat::Identity, ECC_Pawn, PlayerShape))
+            return false;
+    }
+    return true;
 }
 
 void ARangeNetState::OnRep_Round()
@@ -267,6 +301,11 @@ ARangeNetMode::ARangeNetMode()
 void ARangeNetMode::BeginPlay()
 {
     Super::BeginPlay();
+    if (FParse::Param(FCommandLine::Get(), TEXT("NetRewindCheck")))
+    {
+        const bool bCoverOk = GetGameState<ARangeNetState>()->CheckArenaCover();
+        UE_LOG(LogTemp, Display, TEXT("Net arena server cover %s"), bCoverOk ? TEXT("PASS") : TEXT("FAIL"));
+    }
     bFastRoundCheck = FParse::Param(FCommandLine::Get(), TEXT("NetRoundsCheck")) ||
         FParse::Param(FCommandLine::Get(), TEXT("NetBombCheck"));
     GetGameState<ARangeNetState>()->Round.bDefuseKit = !FParse::Param(FCommandLine::Get(), TEXT("NetNoKit"));

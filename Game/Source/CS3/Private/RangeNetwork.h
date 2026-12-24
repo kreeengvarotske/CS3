@@ -84,6 +84,7 @@ public:
     UPROPERTY(ReplicatedUsing=OnRep_Round)
     FRangeRoundState Round;
     void RefreshObjective();
+    bool CheckArenaCover() const;
 
 private:
     UFUNCTION()

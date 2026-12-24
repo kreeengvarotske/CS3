@@ -10,7 +10,18 @@ void ARangeNetController::RunBombCheck(ARangeNetPawn& PlayerPawn)
     const auto& Round = State->Round;
     const auto& Bomb = Round.Bomb;
     const double Now = State->GetServerWorldTimeSeconds();
-    if (CheckStarted == 0) CheckStarted = Now;
+    if (CheckStarted == 0)
+    {
+        CheckStarted = Now;
+        if (!State->CheckArenaCover())
+        {
+            UE_LOG(LogTemp, Error, TEXT("Net arena client cover FAIL slot=%d"), PlayerPawn.Slot);
+            bCheckReported = true;
+            ConsoleCommand(TEXT("Quit"));
+            return;
+        }
+        UE_LOG(LogTemp, Display, TEXT("Net arena client cover PASS slot=%d"), PlayerPawn.Slot);
+    }
     if (Round.Phase == ERangeRoundPhase::Freeze && Round.Number > LastCheckedReset &&
         PlayerPawn.Health == 100 && PlayerPawn.Armor == 100 && Ammo == FRangeMagazine::Capacity &&
         !Bomb.IsPlanted() && Bomb.ActionSlot == INDEX_NONE)
