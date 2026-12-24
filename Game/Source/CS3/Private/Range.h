@@ -49,6 +49,9 @@ public:
     int32 Shots = 0;
     int32 Hits = 0;
     int32 HeadHits = 0;
+    double SpeedUnits = 0;
+    double ShotPenalty = 0;
+    FRandomStream ShotRandom;
     int32 TargetSpeed = 0;
     double TargetPhase = 0;
     float MarkerTime = 0;
@@ -74,6 +77,7 @@ private:
     bool bCheck = false;
     double BenchmarkStart = 0;
     int32 CheckFrame = 0;
+    int32 StrafeStage = 0;
     bool bMoved = false;
     bool bAimValid = true;
     double LastTime = 0;

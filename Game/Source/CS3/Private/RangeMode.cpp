@@ -1,4 +1,5 @@
 #include "Range.h"
+#include "RangeMovement.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
@@ -11,7 +12,7 @@
 
 ARangeMode::ARangeMode()
 {
-    DefaultPawnClass = ACharacter::StaticClass();
+    DefaultPawnClass = ARangeCharacter::StaticClass();
     PlayerControllerClass = ARangeController::StaticClass();
     HUDClass = ARangeHUD::StaticClass();
 }

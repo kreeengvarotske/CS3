@@ -1,4 +1,5 @@
 #include "Range.h"
+#include "RangeMovement.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 
@@ -12,12 +13,14 @@ void ARangeHUD::DrawHUD()
     const FLinearColor Ink(0.008f, 0.016f, 0.027f, 0.9f);
     const FLinearColor Mint(0.12f, 1.f, 0.72f);
     const FLinearColor Amber(1.f, 0.52f, 0.09f);
+    const double MotionPenalty = RangeRifle::Inaccuracy(PC->SpeedUnits) - RangeRifle::Standing;
+    const float Gap = 7.f + float(85 * (MotionPenalty + PC->ShotPenalty));
     for (float Sign : {-1.f, 1.f})
     {
-        DrawRect(Ink, X + Sign * 7 - 4, Y - 2, 8, 4);
-        DrawRect(Ink, X - 2, Y + Sign * 7 - 4, 4, 8);
-        DrawRect(Mint, X + Sign * 7 - 3, Y - 1, 6, 2);
-        DrawRect(Mint, X - 1, Y + Sign * 7 - 3, 2, 6);
+        DrawRect(Ink, X + Sign * Gap - 4, Y - 2, 8, 4);
+        DrawRect(Ink, X - 2, Y + Sign * Gap - 4, 4, 8);
+        DrawRect(Mint, X + Sign * Gap - 3, Y - 1, 6, 2);
+        DrawRect(Mint, X - 1, Y + Sign * Gap - 3, 2, 6);
         if (PC->MarkerTime > 0)
         {
             for (float Side : {-1.f, 1.f})
@@ -26,6 +29,10 @@ void ARangeHUD::DrawHUD()
     }
 
     UFont* Font = GEngine->GetMediumFont();
+    DrawRect(Ink, X - 104, Canvas->SizeY - 103, 208, 34);
+    DrawText(FString::Printf(TEXT("%.1f u/s"), PC->SpeedUnits), FLinearColor::White, X - 90, Canvas->SizeY - 94, Font);
+    DrawText(MotionPenalty > 0 ? TEXT("MOVING") : TEXT("STEADY"), MotionPenalty > 0 ? Amber : Mint,
+        X + 16, Canvas->SizeY - 94, Font);
     DrawRect(Ink, 24, 24, 244, 92);
     DrawRect(Mint, 24, 24, 3, 92);
     DrawText(TEXT("CS3   /   RANGE 01"), Mint, 40, 32, Font, 1.15f);

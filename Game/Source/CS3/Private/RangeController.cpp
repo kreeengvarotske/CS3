@@ -1,4 +1,5 @@
 #include "Range.h"
+#include "RangeMovement.h"
 #include "RangeClickProbe.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Camera/PlayerCameraManager.h"
@@ -18,6 +19,12 @@ void ARangeController::BeginPlay()
     Super::BeginPlay();
     SetInputMode(FInputModeGameOnly());
     bCheck = FParse::Param(FCommandLine::Get(), TEXT("RangeCheck"));
+    ShotRandom.Initialize(bCheck ? 42 : FMath::Rand());
+    if (bCheck)
+    {
+        bAimValid = RangeRifle::CheckMovement();
+        UE_LOG(LogTemp, Display, TEXT("Ground movement check %s"), bAimValid ? TEXT("PASS") : TEXT("FAIL"));
+    }
     if (!bCheck && FParse::Param(FCommandLine::Get(), TEXT("RangeBench")))
         BenchmarkStart = FPlatformTime::Seconds();
     float InitialSensitivity = 0;
@@ -122,6 +129,36 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     case 186: case 189: case 192: case 195: Key(EKeys::F6, IE_Released); break;
     }
     if (CheckFrame >= 112 && CheckFrame < 120) Axis(EKeys::MouseX, -10);
+    if (CheckFrame <= 200 || !GetPawn()) return;
+    const double Lateral = GetPawn()->GetVelocity().Y / RangeRifle::Unit;
+    if (CheckFrame == 201) Key(EKeys::D, IE_Pressed);
+    if (StrafeStage == 0 && Lateral >= RangeRifle::Speed - 0.1)
+    {
+        Key(EKeys::LeftMouseButton, IE_Pressed);
+        StrafeStage = 1;
+    }
+    else if (StrafeStage == 1)
+    {
+        Key(EKeys::LeftMouseButton, IE_Released);
+        Key(EKeys::D, IE_Released);
+        Key(EKeys::A, IE_Pressed);
+        StrafeStage = 2;
+    }
+    else if (StrafeStage == 2 && Lateral < 0)
+    {
+        Key(EKeys::A, IE_Released);
+        StrafeStage = 3;
+    }
+    else if (StrafeStage == 3 && FMath::Abs(Lateral) < 0.01)
+    {
+        Key(EKeys::LeftMouseButton, IE_Pressed);
+        StrafeStage = 4;
+    }
+    else if (StrafeStage == 4)
+    {
+        Key(EKeys::LeftMouseButton, IE_Released);
+        StrafeStage = 5;
+    }
 }
 
 void ARangeController::PlayerTick(float DeltaTime)
@@ -149,6 +186,8 @@ void ARangeController::PlayerTick(float DeltaTime)
     MaxFPS = Cap->GetFloat();
     AA = Method->GetInt();
     MarkerTime = FMath::Max(0.f, MarkerTime - DeltaTime);
+    ShotPenalty *= FMath::Pow(0.1, double(DeltaTime) / 0.368);
+    if (ShotPenalty < 0.000001) ShotPenalty = 0;
     const double Now = FPlatformTime::Seconds();
     if (LastTime == 0) WindowStart = Now;
     if (LastTime > 0 && Now > LastTime)
@@ -205,8 +244,12 @@ void ARangeController::PlayerTick(float DeltaTime)
     }
     if (bCheck && CheckFrame == 200)
     {
-        const bool bPassed = bAimValid && bMoved && Shots == 0 && RangePawn
+        bAimValid &= bMoved && Shots == 0 && RangePawn
             && RangePawn->GetActorLocation().Size2D() < 1 && GetControlRotation().IsNearlyZero();
+    }
+    if (bCheck && (StrafeStage == 5 || CheckFrame >= 3000))
+    {
+        const bool bPassed = bAimValid && StrafeStage == 5 && Shots == 2;
         UE_LOG(LogTemp, Display, TEXT("RangeCheck %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"));
         ConsoleCommand(TEXT("Quit"));
         return;
@@ -232,6 +275,7 @@ void ARangeController::PlayerTick(float DeltaTime)
         SetControlRotation(FRotator::ZeroRotator);
         Shots = Hits = 0;
         HeadHits = 0;
+        ShotPenalty = 0;
         TargetPhase = 0;
         MarkerTime = 0;
     }
@@ -278,6 +322,7 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
     Super::UpdateCameraManager(DeltaSeconds);
     if (PlayerCameraManager && GetPawn())
     {
+        SpeedUnits = GetPawn()->GetVelocity().Size2D() / RangeRifle::Unit;
         for (int32 Index = 0; Index < PendingShots; ++Index) Shoot(Index);
     }
     if (ClickProbe) ClickProbe->Reset();
@@ -288,15 +333,38 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
 void ARangeController::Shoot(int32 Index)
 {
     const FVector Origin = PlayerCameraManager->GetCameraLocation();
-    const FVector Aim = PlayerCameraManager->GetCameraRotation().Vector();
+    auto Sample = [&](double Radius)
+    {
+        const double Angle = ShotRandom.FRand() * 2 * UE_DOUBLE_PI;
+        return FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (ShotRandom.FRand() * Radius);
+    };
+    const bool bInputTest = bCheck && CheckFrame <= 200;
+    const double Radius = RangeRifle::Inaccuracy(SpeedUnits) + ShotPenalty;
+    FVector2D Error = FVector2D::ZeroVector;
+    if (!bInputTest)
+    {
+        Error = Sample(Radius);
+        Error += Sample(RangeRifle::Spread);
+    }
+    ShotPenalty += 0.0078;
+    // Both traces use the same shot so only the aim timestamp differs.
+    const FVector LocalRay = FVector(1, Error.X, Error.Y).GetSafeNormal();
+    const FVector Aim = PlayerCameraManager->GetCameraRotation().RotateVector(LocalRay);
     FHitResult Hit;
     FCollisionQueryParams Params(SCENE_QUERY_STAT(RangeShot), true, GetPawn());
-    GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Aim * 10000, ECC_Visibility, Params);
+    GetWorld()->LineTraceSingleByChannel(Hit, Origin, Origin + Aim * RangeRifle::RangeCm, ECC_Visibility, Params);
     AActor* Target = Hit.GetActor();
     const bool bHit = Target && Target->ActorHasTag(TEXT("Dummy"));
     const FString Zone = bHit ? Target->Tags.Last().ToString() : TEXT("Miss");
     ++Shots;
-    if (bCheck)
+    if (bCheck && !bInputTest)
+    {
+        bAimValid &= Shots == 1 ? SpeedUnits >= RangeRifle::Speed - 0.1 && Error.Size() > RangeRifle::Standing + RangeRifle::Spread
+            : SpeedUnits < 0.01 && Radius < RangeRifle::Standing + 0.0078;
+        bAimValid &= Error.Size() <= Radius + RangeRifle::Spread;
+        UE_LOG(LogTemp, Display, TEXT("Strafe shot %d speed=%.2f radius=%.6f offset=%.6f"), Shots, SpeedUnits, Radius, Error.Size());
+    }
+    if (bInputTest)
     {
         bAimValid &= (Shots == 1 && Zone == TEXT("Head"))
             || (Shots == 2 && Zone == TEXT("Torso"))
@@ -325,7 +393,7 @@ void ARangeController::Shoot(int32 Index)
                 Click->Delta.Y * CurrentInput.DegreesPerUnit, double(PlayerCameraManager->ViewPitchMin),
                 double(PlayerCameraManager->ViewPitchMax));
             FHitResult ProbeHit;
-            GetWorld()->LineTraceSingleByChannel(ProbeHit, Origin, Origin + AtPress.Vector() * 10000,
+            GetWorld()->LineTraceSingleByChannel(ProbeHit, Origin, Origin + AtPress.RotateVector(LocalRay) * RangeRifle::RangeCm,
                 ECC_Visibility, Params);
             const AActor* ProbeTarget = ProbeHit.GetActor();
             const FString ProbeZone = ProbeTarget && ProbeTarget->ActorHasTag(TEXT("Dummy"))
