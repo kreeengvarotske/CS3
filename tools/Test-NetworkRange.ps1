@@ -2,10 +2,13 @@
 param(
     [string] $Engine = 'D:\CS3\Engine\UE_5.9',
     [ValidateRange(1024, 65535)]
-    [int] $Port = 17777
+    [int] $Port = 17777,
+    [switch] $Emulated,
+    [switch] $MovingCheck
 )
 
 $ErrorActionPreference = 'Stop'
+if ($MovingCheck -and !$Emulated) { throw 'Use -Emulated with -MovingCheck.' }
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
 $build = Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat'
@@ -44,14 +47,28 @@ function Wait-RangeNetworkLog($Log, $Pattern, $Process) {
 
 try {
     $serverLog = Start-RangeNetworkPeer 'server' '/Engine/Maps/Entry?game=/Script/CS3.RangeNetMode' @(
-        '-server', "-port=$Port", '-MULTIHOME=127.0.0.1')
+        '-server', "-port=$Port", '-MULTIHOME=127.0.0.1', '-NetRewindCheck')
     Wait-RangeNetworkLog $serverLog "listening on port $Port\b" $processes[0]
-    $clientA = Start-RangeNetworkPeer 'client-a' "127.0.0.1:$Port" @('-game', '-NetRangeCheck')
-    $clientB = Start-RangeNetworkPeer 'client-b' "127.0.0.1:$Port" @('-game', '-NetRangeCheck')
+    $profileA = @('-game', '-NetRangeCheck')
+    $profileB = @('-game', '-NetRangeCheck')
+    if ($Emulated) {
+        $profileA += @('-PktLag=90', '-PktIncomingLagMin=90', '-PktIncomingLagMax=90', '-PktLoss=3', '-PktIncomingLoss=3')
+        $profileB += @('-PktLag=25', '-PktIncomingLagMin=25', '-PktIncomingLagMax=25', '-PktLoss=7', '-PktIncomingLoss=7')
+    }
+    if ($MovingCheck) {
+        $profileA += '-NetMovingCheck'
+        $profileB += '-NetMovingCheck'
+    }
+    $clientA = Start-RangeNetworkPeer 'client-a' "127.0.0.1:$Port" $profileA
+    Wait-RangeNetworkLog $serverLog 'Net range joined slot=0' $processes[0]
+    $clientB = Start-RangeNetworkPeer 'client-b' "127.0.0.1:$Port" $profileB
     Wait-RangeNetworkLog $clientA 'Net range client PASS' $processes[1]
     Wait-RangeNetworkLog $clientB 'Net range client PASS' $processes[2]
-    foreach ($pattern in @('server movement slot=0', 'server movement slot=1', 'server quiet walk slot=0',
-        'server quiet walk slot=1', 'server hit attacker=0 victim=1 .* hp=0')) {
+    $required = @('server movement slot=0', 'server movement slot=1', 'server quiet walk slot=0',
+        'server quiet walk slot=1', 'server hit attacker=0 victim=1')
+    if ($MovingCheck) { $required += 'Net rewind compare live=0 rewind=1 applied=1' }
+    else { $required += 'server hit attacker=0 victim=1 .* hp=0' }
+    foreach ($pattern in $required) {
         Wait-RangeNetworkLog $serverLog $pattern $processes[0]
     }
     $resultPattern = 'hp=(\d+) ap=(\d+)'
@@ -60,12 +77,12 @@ try {
     foreach ($clientLog in @($clientA, $clientB)) {
         $clientResult = Select-String -LiteralPath $clientLog -Pattern "client PASS .* $resultPattern" |
             Select-Object -Last 1
-        if (!$clientResult -or $clientResult.Matches[0].Groups[1].Value -ne '0' -or
+        if (!$clientResult -or $clientResult.Matches[0].Groups[1].Value -ne $serverResult.Matches[0].Groups[1].Value -or
             $clientResult.Matches[0].Groups[2].Value -ne $serverResult.Matches[0].Groups[2].Value) {
             throw "Client state differs from the server. See $clientLog and $serverLog"
         }
     }
-    Get-ChildItem -LiteralPath $logs -Filter '*.log' | Select-String 'Net range (joined|server movement|server quiet walk|server hit|client PASS)' |
+    Get-ChildItem -LiteralPath $logs -Filter '*.log' | Select-String 'Net range (joined|server movement|server quiet walk|server hit|client PASS)|Net rewind compare' |
         ForEach-Object { $_.Line }
     Write-Host "Network range PASS. Logs at $logs"
 }

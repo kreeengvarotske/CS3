@@ -7,6 +7,7 @@
 #include "GameFramework/PlayerController.h"
 #include "RangeMovement.h"
 #include "RangeWeapon.h"
+#include "RangeRewind.h"
 #include "RangeNetwork.generated.h"
 
 UCLASS()
@@ -16,6 +17,9 @@ class ARangeNetPawn : public ARangeCharacter
 public:
     explicit ARangeNetPawn(const FObjectInitializer& Init);
     void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+    void Tick(float DeltaSeconds) override;
+    bool SamplePose(double Time, FRangePose& Result) const;
+    FRangePose CurrentPose() const;
 
     UPROPERTY(Replicated)
     int32 Slot = INDEX_NONE;
@@ -23,6 +27,17 @@ public:
     int32 Health = 100;
     UPROPERTY(Replicated)
     int32 Armor = 100;
+    UPROPERTY(ReplicatedUsing=OnRep_ServerPose)
+    FRangePose LastServerPose;
+    FRangePose DisplayedPose;
+
+private:
+    UFUNCTION()
+    void OnRep_ServerPose();
+    void StorePose(const FRangePose& Pose);
+    TArray<FRangePose> PoseHistory;
+    UPROPERTY()
+    TObjectPtr<class UStaticMeshComponent> Body;
 };
 
 UCLASS()
@@ -61,12 +76,13 @@ public:
 
 private:
     UFUNCTION(Server, Reliable)
-    void ServerTrigger(bool bHeld);
+    void ServerTrigger(bool bHeld, FRotator Aim, double ViewTime);
     UFUNCTION(Server, Reliable)
     void ServerReload();
 
     void FireOnServer(ARangeNetPawn& Shooter);
     void RunNetworkCheck(ARangeNetPawn& Pawn);
+    void SendTrigger(bool bHeld);
 
     FRangeWeapon Weapon;
     bool bTriggerHeld = false;
@@ -78,6 +94,9 @@ private:
     bool bMovementReported = false;
     bool bQuietWalkReported = false;
     bool bCheckReported = false;
+    bool bMovingCheck = false;
+    FRotator PressAim = FRotator::ZeroRotator;
+    double PressViewTime = -1;
     int32 CheckStage = 0;
     double CheckStarted = 0;
 };

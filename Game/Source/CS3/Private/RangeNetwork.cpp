@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerInput.h"
+#include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -25,7 +26,7 @@ ARangeNetPawn::ARangeNetPawn(const FObjectInitializer& Init) : Super(Init)
 {
     bReplicates = true;
     GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
-    auto* Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PracticeBody"));
+    Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PracticeBody"));
     Body->SetupAttachment(GetCapsuleComponent());
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
     Body->SetStaticMesh(Cube.Object);
@@ -40,6 +41,77 @@ void ARangeNetPawn::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
     DOREPLIFETIME(ARangeNetPawn, Slot);
     DOREPLIFETIME(ARangeNetPawn, Health);
     DOREPLIFETIME(ARangeNetPawn, Armor);
+    DOREPLIFETIME_CONDITION(ARangeNetPawn, LastServerPose, COND_SkipOwner);
+}
+
+FRangePose ARangeNetPawn::CurrentPose() const
+{
+    FRangePose Pose;
+    Pose.Center = GetActorLocation();
+    Pose.Time = GetWorld()->GetTimeSeconds();
+    Pose.HalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    Pose.Radius = GetCapsuleComponent()->GetScaledCapsuleRadius();
+    return Pose;
+}
+
+void ARangeNetPawn::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    if (HasAuthority())
+    {
+        if (Health <= 0) return;
+        const FRangePose Pose = CurrentPose();
+        if (!PoseHistory.IsEmpty() && Pose.Time - PoseHistory.Last().Time < 1.0 / 128) return;
+        StorePose(Pose);
+        LastServerPose = Pose;
+    }
+    else if (!IsLocallyControlled() && !PoseHistory.IsEmpty())
+    {
+        const auto* State = GetWorld()->GetGameState();
+        const double ViewTime = State ? State->GetServerWorldTimeSeconds() - RangeRewind::Interpolation : LastServerPose.Time;
+        if (!SamplePose(ViewTime, DisplayedPose)) DisplayedPose = PoseHistory[0];
+        Body->SetWorldLocation(DisplayedPose.Center);
+    }
+}
+
+void ARangeNetPawn::OnRep_ServerPose()
+{
+    if (LastServerPose.Time >= 0) StorePose(LastServerPose);
+}
+
+void ARangeNetPawn::StorePose(const FRangePose& Pose)
+{
+    if (!PoseHistory.IsEmpty() && Pose.Time <= PoseHistory.Last().Time) return;
+    if (!PoseHistory.IsEmpty() && Pose.Time - PoseHistory.Last().Time < 1.0 / 128) return;
+    if (!PoseHistory.IsEmpty() && FVector::DistSquared(PoseHistory.Last().Center, Pose.Center) > FMath::Square(128.0))
+        PoseHistory.Reset(); // A discontinuity must never create a hittable path through the map.
+    while (PoseHistory.Num() >= 2 && PoseHistory[1].Time < Pose.Time - RangeRewind::MaxHistory)
+        PoseHistory.RemoveAt(0, 1, EAllowShrinking::No);
+    PoseHistory.Add(Pose);
+}
+
+bool ARangeNetPawn::SamplePose(double Time, FRangePose& Result) const
+{
+    if (PoseHistory.IsEmpty() || Time < PoseHistory[0].Time) return false;
+    for (int32 Index = PoseHistory.Num() - 1; Index >= 0; --Index)
+    {
+        const FRangePose& Earlier = PoseHistory[Index];
+        if (Earlier.Time > Time) continue;
+        if (Index == PoseHistory.Num() - 1)
+        {
+            Result = HasAuthority() ? CurrentPose() : Earlier;
+            return true;
+        }
+        const FRangePose& Later = PoseHistory[Index + 1];
+        const double Alpha = (Time - Earlier.Time) / (Later.Time - Earlier.Time);
+        Result = Earlier;
+        Result.Time = Time;
+        Result.Center = FMath::Lerp(Earlier.Center, Later.Center, Alpha);
+        Result.HalfHeight = FMath::Lerp(Earlier.HalfHeight, Later.HalfHeight, Alpha);
+        Result.Radius = FMath::Lerp(Earlier.Radius, Later.Radius, Alpha);
+        return true;
+    }
+    return false;
 }
 
 ARangeNetState::ARangeNetState()
@@ -114,10 +186,13 @@ void ARangeNetController::BeginPlay()
 {
     Super::BeginPlay();
     if (HasAuthority()) Weapon.Initialize(FMath::Rand());
+    if (HasAuthority() && FParse::Param(FCommandLine::Get(), TEXT("NetRewindCheck")))
+        ensureAlwaysMsgf(RangeRewind::Check(), TEXT("Network rewind math failed"));
     if (IsLocalController())
     {
         SetInputMode(FInputModeGameOnly());
         bNetworkCheck = FParse::Param(FCommandLine::Get(), TEXT("NetRangeCheck"));
+        bMovingCheck = bNetworkCheck && FParse::Param(FCommandLine::Get(), TEXT("NetMovingCheck"));
     }
 }
 
@@ -165,12 +240,12 @@ void ARangeNetController::PlayerTick(float DeltaSeconds)
     if (bHeld != bLastLocalTrigger)
     {
         bLastLocalTrigger = bHeld;
-        ServerTrigger(bHeld);
+        SendTrigger(bHeld);
     }
     else if (!bHeld && WasInputKeyJustPressed(EKeys::LeftMouseButton))
     {
-        ServerTrigger(true);
-        ServerTrigger(false);
+        SendTrigger(true);
+        SendTrigger(false);
     }
     if (WasInputKeyJustPressed(EKeys::E)) ServerReload();
 }
@@ -181,15 +256,33 @@ void ARangeNetController::FlushPressedKeys()
     if (IsLocalController() && bLastLocalTrigger)
     {
         bLastLocalTrigger = false;
-        ServerTrigger(false);
+        SendTrigger(false);
     }
 }
 
-void ARangeNetController::ServerTrigger_Implementation(bool bHeld)
+void ARangeNetController::SendTrigger(bool bHeld)
+{
+    const auto* State = GetWorld()->GetGameState();
+    double ViewTime = State ? State->GetServerWorldTimeSeconds() - RangeRewind::Interpolation : -1;
+    if (bHeld)
+        for (TActorIterator<ARangeNetPawn> It(GetWorld()); It; ++It)
+            if (*It != GetPawn() && It->Health > 0 && It->DisplayedPose.Time >= 0)
+                ViewTime = It->DisplayedPose.Time;
+    ServerTrigger(bHeld, GetControlRotation(), ViewTime);
+}
+
+void ARangeNetController::ServerTrigger_Implementation(bool bHeld, FRotator Aim, double ViewTime)
 {
     const auto* PlayerPawn = Cast<ARangeNetPawn>(GetPawn());
     if (!PlayerPawn || PlayerPawn->Health <= 0) return;
-    bTriggerPressed |= bHeld && !bTriggerHeld;
+    if (bHeld && !bTriggerHeld)
+    {
+        if (Aim.ContainsNaN()) return;
+        PressAim = FRotator(FMath::Clamp(FRotator::NormalizeAxis(Aim.Pitch), -89., 89.),
+            FRotator::NormalizeAxis(Aim.Yaw), 0);
+        PressViewTime = ViewTime;
+        bTriggerPressed = true;
+    }
     bTriggerHeld = bHeld;
 }
 
@@ -239,19 +332,62 @@ void ARangeNetController::FireOnServer(ARangeNetPawn& Shooter)
         (Movement->IsFalling() ? RangeRifle::AirInaccuracy(Velocity.Z) : 0);
     const auto Shot = Weapon.MakeShot(Inaccuracy, true, true);
     const FVector Origin = Shooter.GetPawnViewLocation();
-    const FVector End = Origin + GetControlRotation().RotateVector(Shot.LocalDirection) * RangeRifle::RangeCm;
+    const FRotator Aim = bTriggerPressed ? PressAim : GetControlRotation();
+    const FVector End = Origin + Aim.RotateVector(Shot.LocalDirection) * RangeRifle::RangeCm;
     ++ServerShots;
-    FHitResult Hit;
+    const auto* State = GetPlayerState<APlayerState>();
+    const double PingMs = State ? State->GetPingInMilliseconds() : 0;
+    const double Now = GetWorld()->GetTimeSeconds();
+    const double RewindTime = RangeRewind::SelectTime(Now, PingMs / 1000, bTriggerPressed ? PressViewTime : -1);
+    const bool bCompare = FParse::Param(FCommandLine::Get(), TEXT("NetRewindCheck"));
+    const bool bRewindEnabled = !FParse::Param(FCommandLine::Get(), TEXT("NetNoRewind"));
     FCollisionQueryParams Params(SCENE_QUERY_STAT(NetRangeShot), true, &Shooter);
-    if (!GetWorld()->LineTraceSingleByChannel(Hit, Origin, End, ECC_Visibility, Params)) return;
-    auto* Target = Cast<ARangeNetPawn>(Hit.GetActor());
-    if (!Target || Target->Health <= 0) return;
+    TArray<ARangeNetPawn*, TInlineAllocator<2>> Targets;
+    for (TActorIterator<ARangeNetPawn> It(GetWorld()); It; ++It)
+    {
+        Params.AddIgnoredActor(*It);
+        if (*It != &Shooter && It->Health > 0) Targets.Add(*It);
+    }
+    FHitResult WorldHit;
+    const FVector TraceEnd = GetWorld()->LineTraceSingleByChannel(WorldHit, Origin, End, ECC_Visibility, Params)
+        ? WorldHit.ImpactPoint : End;
+    auto FindTarget = [&](bool bRewind, FVector& Impact, FRangePose& TargetPose)
+    {
+        ARangeNetPawn* Best = nullptr;
+        double BestDistSq = FVector::DistSquared(Origin, TraceEnd);
+        for (auto* Candidate : Targets)
+        {
+            FRangePose Pose = Candidate->CurrentPose();
+            if (bRewind) Candidate->SamplePose(RewindTime, Pose);
+            FVector Point;
+            if (!Pose.Intersect(Origin, TraceEnd, Point)) continue;
+            const double DistSq = FVector::DistSquared(Origin, Point);
+            if (DistSq >= BestDistSq) continue;
+            Best = Candidate;
+            BestDistSq = DistSq;
+            Impact = Point;
+            TargetPose = Pose;
+        }
+        return Best;
+    };
+    FVector Impact = FVector::ZeroVector;
+    FRangePose TargetPose;
+    auto* Target = FindTarget(bRewindEnabled, Impact, TargetPose);
+    if (bCompare)
+    {
+        FVector OtherImpact;
+        FRangePose OtherPose;
+        const bool bAlternateHit = FindTarget(!bRewindEnabled, OtherImpact, OtherPose) != nullptr;
+        UE_LOG(LogTemp, Display, TEXT("Net rewind compare live=%d rewind=%d applied=%d age_ms=%.1f ping_ms=%.1f"),
+            bRewindEnabled ? bAlternateHit : Target != nullptr, bRewindEnabled ? Target != nullptr : bAlternateHit,
+            Target != nullptr, (Now - RewindTime) * 1000, PingMs);
+    }
+    if (!Target) return;
 
-    const double Height = (Hit.ImpactPoint.Z - Target->GetActorLocation().Z) /
-        Target->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const double Height = (Impact.Z - TargetPose.Center.Z) / TargetPose.HalfHeight;
     const FName Zone = Height > 0.62 ? TEXT("Head") : Height < -0.3 ? TEXT("Leg") :
         Height < 0.05 ? TEXT("Hip") : TEXT("Torso");
-    const auto Damage = RangeRifle::ResolveHit(Zone, Hit.Distance, Target->Health, Target->Armor, true);
+    const auto Damage = RangeRifle::ResolveHit(Zone, FVector::Dist(Origin, Impact), Target->Health, Target->Armor, true);
     Target->Health = Damage.RemainingHealth;
     Target->Armor = Damage.RemainingArmor;
     Target->ForceNetUpdate();
@@ -283,17 +419,42 @@ void ARangeNetController::RunNetworkCheck(ARangeNetPawn& PlayerPawn)
     CastChecked<URangeMovement>(PlayerPawn.GetCharacterMovement())->bQuietWalk = Travel >= 250 && Travel < 450;
     if (Travel < 450 && Now - CheckStarted < 5)
         PlayerPawn.AddMovementInput(FVector::ForwardVector);
+    if (bMovingCheck && PlayerPawn.Slot == 1 && Travel >= 450 && PlayerPawn.GetActorLocation().Y < 700)
+        PlayerPawn.AddMovementInput(FVector::RightVector);
     bSawRemoteMove |= Other->GetActorLocation().X >= SpawnPoint(Other->Slot).X + MoveProofDistance;
     const bool bMoved = PlayerPawn.GetActorLocation().X >= SpawnPoint(PlayerPawn.Slot).X + MoveProofDistance;
-    if (PlayerPawn.Slot == 0 && Travel >= 450 && RemoteTravel >= 445 &&
+    if (bMovingCheck)
+    {
+        if (PlayerPawn.Slot == 0 && CheckStage == 0 && Travel >= 450 && bSawRemoteMove &&
+            PlayerPawn.GetVelocity().Size2D() < 5 && Other->DisplayedPose.Center.Y >= 330 &&
+            Other->DisplayedPose.Center.Y < 620)
+        {
+            const FRangePose& Seen = Other->DisplayedPose;
+            const FVector AimPoint = Seen.Center + FVector(0, 0, 17);
+            const FRotator Aim = (AimPoint - PlayerPawn.GetPawnViewLocation()).Rotation();
+            SetControlRotation(Aim);
+            ServerTrigger(true, Aim, Seen.Time);
+            ServerTrigger(false, Aim, Seen.Time);
+            CheckStage = 1;
+        }
+        const auto& Victim = PlayerPawn.Slot == 0 ? *Other : PlayerPawn;
+        if (bMoved && bSawRemoteMove && Victim.Health > 0 && Victim.Health < 100 &&
+            (PlayerPawn.Slot == 1 || (ServerShots == 1 && Ammo == FRangeMagazine::Capacity - 1)))
+        {
+            UE_LOG(LogTemp, Display, TEXT("Net range client PASS slot=%d moving=1 hp=%d ap=%d"),
+                PlayerPawn.Slot, Victim.Health, Victim.Armor);
+            bCheckReported = true;
+        }
+    }
+    else if (PlayerPawn.Slot == 0 && Travel >= 450 && RemoteTravel >= 445 &&
         PlayerPawn.GetVelocity().Size2D() < 5 && bSawRemoteMove)
     {
         const FVector AimPoint = Other->GetActorLocation() + FVector(0, 0, 17);
         SetControlRotation((AimPoint - PlayerPawn.GetPawnViewLocation()).Rotation());
-        if (CheckStage == 0) { ServerTrigger(true); CheckStage = 1; }
+        if (CheckStage == 0) { SendTrigger(true); CheckStage = 1; }
         if (CheckStage == 1 && Other->Health == 0)
         {
-            ServerTrigger(false);
+            SendTrigger(false);
             ServerReload();
             CheckStage = 2;
         }
