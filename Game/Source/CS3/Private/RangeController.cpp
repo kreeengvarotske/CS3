@@ -14,6 +14,31 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
+static bool CheckMagazine()
+{
+    for (const int32 FPS : {60, 137, 400})
+    {
+        FRangeMagazine Magazine;
+        for (int32 Frame = 0; Frame < 3 * FPS; ++Frame)
+        {
+            const double T = double(Frame) / FPS;
+            const bool bShot = Magazine.Tick(T, Frame == 0, true, false);
+            if (bShot && FMath::Abs(T - (29 - Magazine.Rounds) * FRangeMagazine::CycleSeconds) > 1.01 / FPS)
+                return false;
+        }
+        if (Magazine.Rounds != 0 || Magazine.Tick(3, true, true, false)) return false;
+        if (Magazine.Tick(4, false, false, true) || !Magazine.IsReloading()) return false;
+        if (Magazine.Tick(6.49, true, true, true)) return false;
+        if (Magazine.Tick(6.5, false, false, false) || Magazine.IsReloading() ||
+            Magazine.Rounds != FRangeMagazine::Capacity)
+            return false;
+        if (!Magazine.Tick(7, true, false, false) || Magazine.Tick(7.05, true, false, false) ||
+            Magazine.Tick(8, false, false, false))
+            return false;
+    }
+    return true;
+}
+
 void ARangeController::BeginPlay()
 {
     Super::BeginPlay();
@@ -24,6 +49,9 @@ void ARangeController::BeginPlay()
     {
         bAimValid = RangeRifle::CheckMovement();
         UE_LOG(LogTemp, Display, TEXT("Ground movement check %s"), bAimValid ? TEXT("PASS") : TEXT("FAIL"));
+        const bool bMagazineValid = CheckMagazine();
+        UE_LOG(LogTemp, Display, TEXT("Magazine check %s"), bMagazineValid ? TEXT("PASS") : TEXT("FAIL"));
+        bAimValid &= bMagazineValid;
     }
     if (!bCheck && FParse::Param(FCommandLine::Get(), TEXT("RangeBench")))
         BenchmarkStart = FPlatformTime::Seconds();
@@ -49,6 +77,7 @@ void ARangeController::FlushPressedKeys()
 {
     if (ClickProbe) ClickProbe->Reset();
     PendingX = PendingY = PendingShots = 0;
+    bWaitForTriggerRelease = true;
     Super::FlushPressedKeys();
 }
 
@@ -276,6 +305,9 @@ void ARangeController::PlayerTick(float DeltaTime)
         Shots = Hits = 0;
         HeadHits = 0;
         ShotPenalty = 0;
+        Magazine = {};
+        PendingShots = 0;
+        bWaitForTriggerRelease = IsInputKeyDown(EKeys::LeftMouseButton);
         TargetPhase = 0;
         MarkerTime = 0;
     }
@@ -323,7 +355,22 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
     if (PlayerCameraManager && GetPawn())
     {
         SpeedUnits = GetPawn()->GetVelocity().Size2D() / RangeRifle::Unit;
-        for (int32 Index = 0; Index < PendingShots; ++Index) Shoot(Index);
+        if (bCheck)
+        {
+            for (int32 Index = 0; Index < PendingShots; ++Index) Shoot(Index);
+        }
+        else if (PlayerInput && LastTime != LastWeaponTick)
+        {
+            LastWeaponTick = LastTime;
+            const bool bHeld = IsInputKeyDown(EKeys::LeftMouseButton);
+            const bool bCanFire = !bWaitForTriggerRelease;
+            if (!bHeld) bWaitForTriggerRelease = false;
+            if (Magazine.Tick(LastTime, bCanFire && PendingShots > 0, bCanFire && bHeld,
+                WasInputKeyJustPressed(EKeys::E)))
+            {
+                Shoot(PendingShots > 0 ? 0 : INDEX_NONE);
+            }
+        }
     }
     if (ClickProbe) ClickProbe->Reset();
     PendingShots = 0;
@@ -381,7 +428,7 @@ void ARangeController::Shoot(int32 Index)
         FString Row = FString::Printf(TEXT("%d,%llu,%.3f,%.3f,%.3f,%.7f,%.7f,%.7f,%s,%.3f,%.3f,%.3f"),
             Samples.Num(), GFrameCounter, Origin.X, Origin.Y, Origin.Z, Aim.X, Aim.Y, Aim.Z,
             *Zone, Point.X, Point.Y, Point.Z);
-        const FRangeClick* Click = ClickProbe ? ClickProbe->Match(Index, PendingShots,
+        const FRangeClick* Click = ClickProbe && Index != INDEX_NONE ? ClickProbe->Match(Index, PendingShots,
             CurrentInput.MouseX, CurrentInput.MouseY) : nullptr;
         if (Click && Samples.Num() > 0 && !WasInputKeyJustPressed(EKeys::R))
         {
@@ -403,7 +450,7 @@ void ARangeController::Shoot(int32 Index)
         }
         else
         {
-            Row += ClickProbe ? TEXT(",Unmatched,,,,") : TEXT(",Off,,,,");
+            Row += ClickProbe && Index != INDEX_NONE ? TEXT(",Unmatched,,,,") : TEXT(",Off,,,,");
         }
         ShotRows.Add(MoveTemp(Row));
     }

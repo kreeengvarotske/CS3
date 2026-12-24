@@ -4,6 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
+#include "RangeMagazine.h"
 #include "Range.generated.h"
 
 struct FRangeInputSample
@@ -63,6 +64,8 @@ public:
     float MaxFPS = 0;
     int32 AA = 0;
 
+    const FRangeMagazine& GetMagazine() const { return Magazine; }
+
 private:
     void Shoot(int32 Index);
     TSharedPtr<class FRangeClickProbe> ClickProbe;
@@ -71,6 +74,8 @@ private:
     void StartCapture();
     void SaveCapture();
     int32 PendingShots = 0;
+    FRangeMagazine Magazine;
+    bool bWaitForTriggerRelease = false;
     int32 PendingX = 0;
     int32 PendingY = 0;
     bool bStopAfterCamera = false;
@@ -81,6 +86,7 @@ private:
     bool bMoved = false;
     bool bAimValid = true;
     double LastTime = 0;
+    double LastWeaponTick = -1;
     double WindowStart = 0;
     int32 FrameCount = 0;
     FRangeInputSample CurrentInput;

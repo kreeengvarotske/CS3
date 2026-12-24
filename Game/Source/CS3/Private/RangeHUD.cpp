@@ -33,6 +33,12 @@ void ARangeHUD::DrawHUD()
     DrawText(FString::Printf(TEXT("%.1f u/s"), PC->SpeedUnits), FLinearColor::White, X - 90, Canvas->SizeY - 94, Font);
     DrawText(MotionPenalty > 0 ? TEXT("MOVING") : TEXT("STEADY"), MotionPenalty > 0 ? Amber : Mint,
         X + 16, Canvas->SizeY - 94, Font);
+    const FRangeMagazine& Magazine = PC->GetMagazine();
+    const FString Ammo = Magazine.IsReloading() ? FString(TEXT("RELOADING")) :
+        FString::Printf(TEXT("%02d / %02d    E RELOAD"), Magazine.Rounds, FRangeMagazine::Capacity);
+    DrawRect(Ink, Canvas->SizeX - 268, Canvas->SizeY - 103, 244, 34);
+    DrawText(Ammo, Magazine.Rounds > 0 && !Magazine.IsReloading() ? Mint : Amber,
+        Canvas->SizeX - 254, Canvas->SizeY - 94, Font);
     DrawRect(Ink, 24, 24, 244, 92);
     DrawRect(Mint, 24, 24, 3, 92);
     DrawText(TEXT("CS3   /   RANGE 01"), Mint, 40, 32, Font, 1.15f);
