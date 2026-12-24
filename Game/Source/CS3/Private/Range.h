@@ -48,6 +48,7 @@ public:
     void UpdateDummies(float DeltaTime);
     void ResetDummies();
     bool CheckDummies();
+    bool CheckDistanceLane() const;
 private:
     TArray<FRangeDummy> Dummies;
 };
@@ -86,6 +87,7 @@ public:
     FRangeRecoil Recoil;
     FRandomStream ShotRandom;
     int32 TargetSpeed = 0;
+    int32 FiringStation = 1;
     double TargetPhase = 0;
     float MarkerTime = 0;
     float Sensitivity = 0.05f;

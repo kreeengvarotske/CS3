@@ -81,7 +81,7 @@ void ARangeHUD::DrawHUD()
         }
     }
     const float StatsX = Canvas->SizeX - 260;
-    DrawRect(Ink, StatsX - 16, 24, 252, 92);
+    DrawRect(Ink, StatsX - 16, 24, 252, 118);
     const FString Rate = PC->DisplayFPS > 0 ? FString::Printf(TEXT("%d FPS"), PC->DisplayFPS) : TEXT("-- FPS");
     DrawText(Rate, Mint, StatsX, 31, Font, 1.35f);
     DrawText(FString::Printf(TEXT("%.2f ms"), PC->FrameMs), FLinearColor::White, StatsX + 124, 35, Font);
@@ -93,6 +93,9 @@ void ARangeHUD::DrawHUD()
     DrawText(FString::Printf(TEXT("SENS  %.3f"), PC->Sensitivity), FLinearColor::White, StatsX, 87, Font);
     DrawText(PC->Status.IsEmpty() ? FString(TEXT("K   CAPTURE")) : TEXT("K   ") + PC->Status,
         PC->bRecording ? Amber : Mint, StatsX + 124, 87, Font);
+    constexpr int32 StationMeters[] = {5, 10, 40};
+    DrawText(FString::Printf(TEXT("F7   FIRING LINE   %d m"), StationMeters[PC->FiringStation]),
+        Mint, StatsX, 113, Font);
     DrawRect(Ink, 24, Canvas->SizeY - 58, 498, 34);
     DrawText(TEXT("WASD   MOVE      LMB   FIRE      R   RESET      ARROWS   SENS      L/R   FINE"),
         FLinearColor::White, 38, Canvas->SizeY - 49, Font);

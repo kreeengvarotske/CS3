@@ -91,6 +91,24 @@ bool ARangeMode::CheckDummies()
     return bValid && Trace(160).GetActor() == CenterTarget.Get();
 }
 
+bool ARangeMode::CheckDistanceLane() const
+{
+    auto CheckTorso = [&](double X)
+    {
+        FHitResult Hit;
+        if (!GetWorld()->LineTraceSingleByChannel(Hit, FVector(X, 0, 115),
+            FVector(1100, 0, 115), ECC_Visibility) ||
+            !Hit.GetActor() || !Hit.GetActor()->ActorHasTag(TEXT("Torso")))
+            return 0;
+        return RangeRifle::ResolveHit(TEXT("Torso"), Hit.Distance, 100, 100, true).PotentialDamage;
+    };
+    const int32 Near = CheckTorso(500);
+    const int32 Standard = CheckTorso(0);
+    const int32 Far = CheckTorso(-3000);
+    UE_LOG(LogTemp, Display, TEXT("Distance lane armored torso near=%d standard=%d far=%d"), Near, Standard, Far);
+    return Near == 27 && Standard == 27 && Far == 26;
+}
+
 ARangeMode::ARangeMode()
 {
     DefaultPawnClass = ARangeCharacter::StaticClass();
@@ -145,16 +163,18 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
 
     const FColor Floor(95, 109, 119), Wall(162, 175, 179), Steel(48, 65, 81);
     const FColor Amber(255, 166, 42), Paint(216, 226, 218), Orange(250, 76, 25);
-    Part({700, 0, -10}, {2300, 1640, 20}, Floor);
+    Part({-800, 0, -10}, {5300, 1640, 20}, Floor);
     Part({1800, 0, 400}, {40, 1640, 800}, Wall);
-    Part({-400, 0, 400}, {40, 1640, 800}, Wall);
-    Part({700, 0, 710}, {2240, 1640, 20}, Steel);
+    Part({-3400, 0, 400}, {40, 1640, 800}, Wall);
+    Part({-800, 0, 710}, {5240, 1640, 20}, Steel);
+    for (double X : {-3000., 0., 500.})
+        Part({X, 0, 0.1}, {5, 144, 0.2}, Paint);
     for (int Sign : {-1, 1})
     {
-        Part({700, Sign * 810., 350}, {2200, 20, 700}, Wall);
-        Part({700, Sign * 794., 110}, {2200, 12, 12}, Amber);
-        Part({700, Sign * 86., 0.1}, {2160, 3, 0.2}, Paint);
-        for (int X = -300; X < 1800; X += 200)
+        Part({-800, Sign * 810., 350}, {5200, 20, 700}, Wall);
+        Part({-800, Sign * 794., 110}, {5200, 12, 12}, Amber);
+        Part({-800, Sign * 86., 0.1}, {5160, 3, 0.2}, Paint);
+        for (int X = -3300; X < 1800; X += 200)
         {
             Part({double(X), Sign * 782., 350}, {18, 30, 700}, Steel);
             Part({double(X), Sign * 115., 0.1}, {5, 35, 0.2}, Amber);

@@ -340,7 +340,17 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     }
     else if (StrafeStage == 21)
     {
+        Key(EKeys::F7, IE_Pressed);
         StrafeStage = 22;
+    }
+    else if (StrafeStage == 22)
+    {
+        Key(EKeys::F7, IE_Released);
+        ARangeMode* Mode = GetWorld()->GetAuthGameMode<ARangeMode>();
+        if (Mode) Mode->ResetDummies();
+        bAimValid &= FiringStation == 2 && FMath::IsNearlyEqual(PlayerCharacter->GetActorLocation().X, -3000., 1.) &&
+            Mode && Mode->CheckDistanceLane();
+        StrafeStage = 23;
     }
 }
 
@@ -434,9 +444,9 @@ void ARangeController::PlayerTick(float DeltaTime)
         bAimValid &= bMoved && Shots == 0 && RangePawn
             && RangePawn->GetActorLocation().Size2D() < 1 && GetControlRotation().IsNearlyZero();
     }
-    if (bCheck && (StrafeStage == 22 || CheckFrame >= 8000))
+    if (bCheck && (StrafeStage == 23 || CheckFrame >= 8000))
     {
-        const bool bPassed = bAimValid && StrafeStage == 22 && Shots == 1;
+        const bool bPassed = bAimValid && StrafeStage == 23 && Shots == 1;
         UE_LOG(LogTemp, Display, TEXT("RangeCheck %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"));
         ConsoleCommand(TEXT("Quit"));
         return;
@@ -485,14 +495,20 @@ void ARangeController::PlayerTick(float DeltaTime)
         const int32 NextCap = MaxFPS <= 0 ? 60 : MaxFPS < 120 ? 120 : MaxFPS < 240 ? 240 : 0;
         ConsoleCommand(FString::Printf(TEXT("t.MaxFPS %d"), NextCap));
     }
-    if (WasInputKeyJustPressed(EKeys::R))
+    const bool bReset = WasInputKeyJustPressed(EKeys::R);
+    if (bReset || WasInputKeyJustPressed(EKeys::F7))
     {
+        FiringStation = bReset ? 1 : (FiringStation + 1) % 3;
+        constexpr double StationX[] = {500., 0., -3000.};
         const double ResetHeight = bCrouched ? RangePawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 6.0 : 94.0;
-        RangePawn->TeleportTo(FVector(0, 0, ResetHeight), FRotator::ZeroRotator);
+        RangePawn->TeleportTo(FVector(StationX[FiringStation], 0, ResetHeight), FRotator::ZeroRotator);
         Movement->StopMovementImmediately();
         Movement->ResetStamina();
         RangePawn->StopJumping();
         SetControlRotation(FRotator::ZeroRotator);
+    }
+    if (bReset)
+    {
         Shots = Hits = 0;
         HeadHits = 0;
         BurstHits = BurstShots = 0;
