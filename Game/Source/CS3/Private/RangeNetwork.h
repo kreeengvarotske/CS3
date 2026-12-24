@@ -134,6 +134,7 @@ private:
     void RunRoundCheck(ARangeNetPawn& PlayerPawn);
     void RunBombCheck(ARangeNetPawn& PlayerPawn);
     void SendTrigger(bool bHeld);
+    void ReportClientBenchmark() const;
 
     FRangeWeapon Weapon;
     bool bTriggerHeld = false;
@@ -147,12 +148,16 @@ private:
     bool bCheckReported = false;
     bool bMovingCheck = false;
     bool bRoundCheck = false;
+    bool bClientBenchmark = false;
+    double LastBenchmarkFrame = 0;
+    TArray<double> BenchmarkFrames;
     bool bBombCheck = false;
     bool bObjectiveHeld = false;
     bool bLastLocalObjective = false;
     bool bObjectiveSent = false;
     double ObjectiveCheckStarted = 0;
     bool bCheckFiring = false;
+    bool bSawLocalRoundMove = false;
     int32 LastCheckedReset = 0;
     int32 LastCheckedResult = 0;
     FRotator PressAim = FRotator::ZeroRotator;

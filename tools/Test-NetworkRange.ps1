@@ -7,7 +7,9 @@ param(
     [switch] $MovingCheck,
     [switch] $Rounds,
     [switch] $Bomb,
-    [switch] $NoKit
+    [switch] $NoKit,
+    [string] $ClientExecutable,
+    [switch] $ClientBenchmark
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +18,8 @@ if (($Rounds -and ($MovingCheck -or $Bomb)) -or ($Bomb -and $MovingCheck)) {
     throw 'Select only one scenario using -Rounds, -MovingCheck, or -Bomb.'
 }
 if ($NoKit -and !$Bomb) { throw 'Use -NoKit with -Bomb.' }
+if ($ClientBenchmark -and !$Rounds) { throw 'Use -Rounds with -ClientBenchmark.' }
+if ($ClientExecutable) { $ClientExecutable = (Resolve-Path -LiteralPath $ClientExecutable).Path }
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
 $build = Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat'
@@ -29,15 +33,25 @@ if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)" }
 $logs = Join-Path $game "Saved\Logs\Network-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $logs | Out-Null
 $processes = [Collections.Generic.List[Diagnostics.Process]]::new()
-$common = @('-unattended', '-NullRHI', '-nosound', '-nosplash', '-nop4', '-NoLiveCoding', '-culture=en',
-    '-ExecCmds="t.MaxFPS 60"')
+$common = @('-unattended', '-nosound', '-nosplash', '-nop4', '-NoLiveCoding', '-culture=en')
 
 function Start-RangeNetworkPeer($Name, $MapOrAddress, $Extra) {
     $peerLog = Join-Path $logs "$Name.log"
     $diagnosticPort = 8200 + $processes.Count
-    $arguments = @(('"{0}"' -f $project), $MapOrAddress, ('-abslog="{0}"' -f $peerLog),
-        "-ModelContextProtocolPort=$diagnosticPort") + $Extra + $common
-    $peer = Start-Process -FilePath $editor -ArgumentList $arguments -PassThru -WindowStyle Hidden
+    $peerExe = $editor
+    $projectArgument = @(('"{0}"' -f $project))
+    if ($ClientExecutable -and $Name -ne 'server') {
+        $peerExe = $ClientExecutable
+        $projectArgument = @()
+    }
+    $graphics = @('-NullRHI', '-ExecCmds="t.MaxFPS 60"')
+    if ($ClientBenchmark -and $Name -eq 'client-a') {
+        $graphics = @('-RenderOffscreen', '-dx11', '-windowed', '-ResX=1280', '-ResY=720', '-NetClientBenchmark',
+            '-ExecCmds="t.MaxFPS 0,r.VSync 0,r.AmbientOcclusionLevels 0,r.SSR.Quality 0,r.DepthOfFieldQuality 0,r.LensFlareQuality 0"')
+    }
+    $arguments = $projectArgument + @($MapOrAddress, ('-abslog="{0}"' -f $peerLog),
+        "-ModelContextProtocolPort=$diagnosticPort") + $Extra + $common + $graphics
+    $peer = Start-Process -FilePath $peerExe -ArgumentList $arguments -PassThru -WindowStyle Hidden
     $processes.Add($peer)
     return $peerLog
 }
@@ -93,6 +107,10 @@ try {
     if ($Rounds) {
         Wait-RangeNetworkLog $clientA 'Net rounds client PASS slot=0 score=1:2' $processes[1]
         Wait-RangeNetworkLog $clientB 'Net rounds client PASS slot=1 score=1:2' $processes[2]
+        if ($ClientBenchmark) {
+            Wait-RangeNetworkLog $clientA 'Net client benchmark fps=' $processes[1]
+            (Select-String -LiteralPath $clientA -Pattern 'Net client benchmark fps=' | Select-Object -Last 1).Line
+        }
         foreach ($result in @('round=1 winner=0 reason=elimination score=1:0',
             'round=2 winner=1 reason=elimination score=1:1', 'round=3 winner=1 reason=time score=1:2')) {
             Wait-RangeNetworkLog $serverLog "Net round result $result" $processes[0]

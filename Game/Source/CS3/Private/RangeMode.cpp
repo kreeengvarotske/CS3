@@ -10,6 +10,7 @@
 #include "GameFramework/Character.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/Material.h"
+#include "UObject/ConstructorHelpers.h"
 
 void FRangeDummy::SetActive(bool bActive, ERangeGear Gear)
 {
@@ -112,6 +113,12 @@ bool ARangeMode::CheckDistanceLane() const
 
 ARangeMode::ARangeMode()
 {
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeAsset(TEXT("/Engine/BasicShapes/Cube.Cube"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> BallAsset(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    static ConstructorHelpers::FObjectFinder<UMaterial> MaterialAsset(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+    Cube = CubeAsset.Object;
+    Ball = BallAsset.Object;
+    Base = MaterialAsset.Object;
     DefaultPawnClass = ARangeCharacter::StaticClass();
     PlayerControllerClass = ARangeController::StaticClass();
     HUDClass = ARangeHUD::StaticClass();
@@ -126,9 +133,6 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
 {
     Super::InitGame(Map, Options, Error);
     UWorld* World = GetWorld();
-    UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-    UStaticMesh* Ball = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-    UMaterial* Base = LoadObject<UMaterial>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     if (!Cube || !Ball || !Base)
     {
         Error = TEXT("Range requires Engine BasicShapes");

@@ -50,6 +50,12 @@ public:
     bool CheckDistanceLane() const;
 private:
     TArray<FRangeDummy> Dummies;
+    UPROPERTY()
+    TObjectPtr<class UStaticMesh> Cube;
+    UPROPERTY()
+    TObjectPtr<class UStaticMesh> Ball;
+    UPROPERTY()
+    TObjectPtr<class UMaterial> Base;
 };
 
 UCLASS()

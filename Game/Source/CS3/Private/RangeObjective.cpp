@@ -1,3 +1,4 @@
+#include "RangeObjective.h"
 #include "RangeNetwork.h"
 
 void ARangeNetMode::UpdateObjective(ARangeNetPawn* const* Players, double Now)

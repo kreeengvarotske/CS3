@@ -11,6 +11,7 @@ Binaries/
 DerivedDataCache/
 Intermediate/
 Saved/
+/Game/Build/Windows/FileOpenOrder/*.log
 
 # Local configuration
 .env

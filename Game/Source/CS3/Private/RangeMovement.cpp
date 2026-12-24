@@ -1,6 +1,7 @@
 #include "RangeMovement.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -139,6 +140,8 @@ ARangeCharacter::ARangeCharacter(const FObjectInitializer& Init)
 
 URangeMovement::URangeMovement()
 {
+    static ConstructorHelpers::FObjectFinder<USoundBase> StepAsset(TEXT("/Game/Audio/ConcreteStep.ConcreteStep"));
+    Footstep = StepAsset.Object;
     MaxWalkSpeed = static_cast<float>(RangeRifle::Speed * RangeRifle::Unit);
     MaxWalkSpeedCrouched = static_cast<float>(RangeRifle::CrouchSpeed * RangeRifle::Unit);
     GetNavAgentPropertiesRef().bCanCrouch = true;
@@ -175,7 +178,6 @@ FNetworkPredictionData_Client* URangeMovement::GetPredictionData_Client() const
 void URangeMovement::BeginPlay()
 {
     Super::BeginPlay();
-    Footstep = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/ConcreteStep.ConcreteStep"), nullptr, LOAD_NoWarn);
     UE_LOG(LogTemp, Display, TEXT("Range footstep asset %s"), Footstep ? TEXT("loaded") : TEXT("missing"));
 }
 

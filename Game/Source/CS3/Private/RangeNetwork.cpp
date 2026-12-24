@@ -424,6 +424,7 @@ void ARangeNetController::BeginPlay()
         SetInputMode(FInputModeGameOnly());
         bNetworkCheck = FParse::Param(FCommandLine::Get(), TEXT("NetRangeCheck"));
         bRoundCheck = FParse::Param(FCommandLine::Get(), TEXT("NetRoundsCheck"));
+        bClientBenchmark = bRoundCheck && FParse::Param(FCommandLine::Get(), TEXT("NetClientBenchmark"));
         bBombCheck = FParse::Param(FCommandLine::Get(), TEXT("NetBombCheck"));
         bMovingCheck = bNetworkCheck && FParse::Param(FCommandLine::Get(), TEXT("NetMovingCheck"));
     }
@@ -777,6 +778,16 @@ void ARangeNetController::RunRoundCheck(ARangeNetPawn& PlayerPawn)
     if (!State || State->Round.Phase == ERangeRoundPhase::Waiting) return;
     const auto& Round = State->Round;
     const double Now = State->GetServerWorldTimeSeconds();
+    if (bClientBenchmark)
+    {
+        const double FrameTime = FPlatformTime::Seconds();
+        if (Round.Phase == ERangeRoundPhase::Live)
+        {
+            if (LastBenchmarkFrame > 0) BenchmarkFrames.Add((FrameTime - LastBenchmarkFrame) * 1000.0);
+            LastBenchmarkFrame = FrameTime;
+        }
+        else LastBenchmarkFrame = 0;
+    }
     if (CheckStarted == 0) CheckStarted = Now;
     ARangeNetPawn* Other = nullptr;
     for (TActorIterator<ARangeNetPawn> It(GetWorld()); It; ++It)
@@ -795,6 +806,7 @@ void ARangeNetController::RunRoundCheck(ARangeNetPawn& PlayerPawn)
         UE_LOG(LogTemp, Display, TEXT("Net round client reset slot=%d round=%d"), PlayerPawn.Slot, Round.Number);
         if (Round.Number == 4 && LastCheckedResult == 3 && Round.AttackWins == 1 && Round.DefenseWins == 2)
         {
+            if (bClientBenchmark) ReportClientBenchmark();
             UE_LOG(LogTemp, Display, TEXT("Net rounds client PASS slot=%d score=1:2"), PlayerPawn.Slot);
             bCheckReported = true;
         }
@@ -812,6 +824,14 @@ void ARangeNetController::RunRoundCheck(ARangeNetPawn& PlayerPawn)
             bCheckFiring = true;
         }
     }
+    if (Round.Phase == ERangeRoundPhase::Live && Round.Number == 3)
+    {
+        const double Remaining = Round.Deadline - Now;
+        const double Direction = FMath::Fmod(FMath::Max(0., Remaining), 2.0) > 1.0 ? 1.0 : -1.0;
+        PlayerPawn.AddMovementInput(FVector::ForwardVector, Direction);
+        bSawLocalRoundMove |= FMath::Abs(PlayerPawn.GetActorLocation().X - SpawnPoint(PlayerPawn.Slot).X) > MoveProofDistance;
+        bSawRemoteMove |= FMath::Abs(Other->GetActorLocation().X - SpawnPoint(Other->Slot).X) > MoveProofDistance;
+    }
     if (Round.Phase == ERangeRoundPhase::Result && Round.Number == LastCheckedResult + 1 &&
         Round.Number == LastCheckedReset)
     {
@@ -821,7 +841,8 @@ void ARangeNetController::RunRoundCheck(ARangeNetPawn& PlayerPawn)
         const int32 LoserHP = PlayerPawn.Slot == ExpectedWinner ? Other->Health : PlayerPawn.Health;
         const auto ExpectedReason = bTimeoutRound ? ERangeRoundReason::Time : ERangeRoundReason::Elimination;
         if (Round.Winner == ExpectedWinner && Round.Reason == ExpectedReason && WinnerHP == 100 &&
-            LoserHP == (bTimeoutRound ? 100 : 0) && (!bTimeoutRound || ServerShots == 0))
+            LoserHP == (bTimeoutRound ? 100 : 0) &&
+            (!bTimeoutRound || (ServerShots == 0 && bSawLocalRoundMove && bSawRemoteMove)))
         {
             LastCheckedResult = Round.Number;
             UE_LOG(LogTemp, Display, TEXT("Net round client result slot=%d round=%d winner=%d score=%d:%d"),
@@ -835,4 +856,16 @@ void ARangeNetController::RunRoundCheck(ARangeNetPawn& PlayerPawn)
         bCheckReported = true;
         ConsoleCommand(TEXT("Quit"));
     }
+}
+
+void ARangeNetController::ReportClientBenchmark() const
+{
+    if (BenchmarkFrames.IsEmpty()) return;
+    TArray<double> Sorted = BenchmarkFrames;
+    Sorted.Sort();
+    double ElapsedMs = 0;
+    for (double IntervalMs : Sorted) ElapsedMs += IntervalMs;
+    const int32 P99Index = FMath::CeilToInt32(0.99 * Sorted.Num()) - 1;
+    UE_LOG(LogTemp, Display, TEXT("Net client benchmark fps=%.1f p99_ms=%.2f frames=%d"),
+        1000.0 * Sorted.Num() / ElapsedMs, Sorted[P99Index], Sorted.Num());
 }
