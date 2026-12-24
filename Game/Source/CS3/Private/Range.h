@@ -4,8 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
-#include "RangeMagazine.h"
-#include "RangeRecoil.h"
+#include "RangeWeapon.h"
 #include "RangeDamage.h"
 #include "Range.generated.h"
 
@@ -84,8 +83,6 @@ public:
     bool bInAir = false;
     double AirPenalty = 0;
     double StaminaPenalty = 0;
-    FRangeRecoil Recoil;
-    FRandomStream ShotRandom;
     int32 TargetSpeed = 0;
     int32 FiringStation = 1;
     double TargetPhase = 0;
@@ -98,7 +95,8 @@ public:
     float MaxFPS = 0;
     int32 AA = 0;
 
-    const FRangeMagazine& GetMagazine() const { return Magazine; }
+    const FRangeMagazine& GetMagazine() const { return Weapon.GetMagazine(); }
+    double GetShotPenalty() const { return Weapon.GetShotPenalty(); }
 
 private:
     void Shoot(int32 Index);
@@ -108,9 +106,8 @@ private:
     void StartCapture();
     void SaveCapture();
     int32 PendingShots = 0;
-    FRangeMagazine Magazine;
+    FRangeWeapon Weapon;
     bool bWaitForTriggerRelease = false;
-    bool bNewBurstPending = true;
     int32 PendingX = 0;
     int32 PendingY = 0;
     bool bStopAfterCamera = false;

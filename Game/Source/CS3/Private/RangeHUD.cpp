@@ -15,7 +15,7 @@ void ARangeHUD::DrawHUD()
     const FLinearColor Amber(1.f, 0.52f, 0.09f);
     const double Baseline = RangeRifle::Inaccuracy(0, PC->bCrouched);
     const double MotionPenalty = RangeRifle::Inaccuracy(PC->SpeedUnits, PC->bCrouched, PC->bQuietWalk) - Baseline + PC->AirPenalty;
-    const float Gap = 7.f + float(85 * (MotionPenalty + PC->Recoil.Penalty));
+    const float Gap = 7.f + float(85 * (MotionPenalty + PC->GetShotPenalty()));
     for (float Sign : {-1.f, 1.f})
     {
         DrawRect(Ink, X + Sign * Gap - 4, Y - 2, 8, 4);

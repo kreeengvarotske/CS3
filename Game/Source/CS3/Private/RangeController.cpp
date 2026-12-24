@@ -45,7 +45,7 @@ void ARangeController::BeginPlay()
     Super::BeginPlay();
     SetInputMode(FInputModeGameOnly());
     bCheck = FParse::Param(FCommandLine::Get(), TEXT("RangeCheck"));
-    ShotRandom.Initialize(bCheck ? 42 : FMath::Rand());
+    Weapon.Initialize(bCheck ? 42 : FMath::Rand());
     if (bCheck)
     {
         bAimValid = RangeRifle::CheckMovement();
@@ -282,7 +282,7 @@ void ARangeController::InjectCheckInput(float DeltaTime)
         Key(EKeys::LeftMouseButton, IE_Released);
         const double BurstSeconds = FPlatformTime::Seconds() - BurstTestStart;
         bAimValid &= BurstSeconds >= 0.299 && BurstShots == 4 &&
-            Magazine.Rounds == FRangeMagazine::Capacity - BurstShots;
+            GetMagazine().Rounds == FRangeMagazine::Capacity - BurstShots;
         UE_LOG(LogTemp, Display, TEXT("Range burst shots=%d hits=%d"), BurstShots, BurstHits);
         bAimValid &= Shots == 6;
         Key(EKeys::R, IE_Pressed);
@@ -381,7 +381,7 @@ void ARangeController::PlayerTick(float DeltaTime)
     MarkerTime = FMath::Max(0.f, MarkerTime - DeltaTime);
     const ACharacter* PlayerCharacter = GetCharacter();
     bCrouched = PlayerCharacter && PlayerCharacter->bIsCrouched;
-    Recoil.Recover(DeltaTime, bCrouched);
+    Weapon.Recover(DeltaTime, bCrouched);
     const double Now = FPlatformTime::Seconds();
     if (LastTime == 0) WindowStart = Now;
     if (LastTime > 0 && Now > LastTime)
@@ -517,8 +517,7 @@ void ARangeController::PlayerTick(float DeltaTime)
         if (Mode) Mode->ResetDummies();
         HitMask = HeadMask = 0;
         LastZone.Reset();
-        Recoil = {};
-        Magazine = {};
+        Weapon.Reset();
         PendingShots = 0;
         bWaitForTriggerRelease = IsInputKeyDown(EKeys::LeftMouseButton);
         TargetPhase = 0;
@@ -591,22 +590,19 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
             const bool bHeld = IsInputKeyDown(EKeys::LeftMouseButton);
             const bool bCanFire = !bWaitForTriggerRelease;
             if (!bHeld) bWaitForTriggerRelease = false;
-            if (!bHeld || PendingShots > 0) bNewBurstPending = true;
-            if (Magazine.Tick(LastTime, bCanFire && PendingShots > 0, bCanFire && bHeld,
-                WasInputKeyJustPressed(EKeys::E)))
+            bool bStartedBurst = false;
+            if (Weapon.TickTrigger(LastTime, bCanFire && PendingShots > 0, bCanFire && bHeld,
+                WasInputKeyJustPressed(EKeys::E), bStartedBurst))
             {
-                if (bNewBurstPending)
+                if (bStartedBurst)
                 {
-                    Recoil.BurstShots = 0;
                     BurstHits = BurstShots = 0;
                     BurstDamage = 0;
                     LastHit = {};
                     HitMask = HeadMask = 0;
                 }
-                bNewBurstPending = false;
                 Shoot(PendingShots > 0 ? 0 : INDEX_NONE);
             }
-            if (Magazine.IsReloading()) bNewBurstPending = true;
         }
     }
     if (ClickProbe) ClickProbe->Reset();
@@ -617,23 +613,12 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
 void ARangeController::Shoot(int32 Index)
 {
     const FVector Origin = PlayerCameraManager->GetCameraLocation();
-    auto Sample = [&](double Radius)
-    {
-        const double Angle = ShotRandom.FRand() * 2 * UE_DOUBLE_PI;
-        return FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (ShotRandom.FRand() * Radius);
-    };
     const bool bInputTest = bCheck && CheckFrame <= 200;
-    const double Radius = RangeRifle::Inaccuracy(SpeedUnits, bCrouched, bQuietWalk) + Recoil.Penalty + AirPenalty;
-    FVector2D Error = FVector2D::ZeroVector;
-    if (!bInputTest)
-    {
-        Error = Sample(Radius);
-        Error += Sample(RangeRifle::Spread);
-    }
-    const FRotator Kick = bCheck && StrafeStage < 13 ? FRotator::ZeroRotator : Recoil.ShotKick();
-    Recoil.RegisterShot();
+    const bool bApplyKick = !bCheck || StrafeStage >= 13;
+    const double MovementInaccuracy = RangeRifle::Inaccuracy(SpeedUnits, bCrouched, bQuietWalk) + AirPenalty;
+    const FRangeShot Shot = Weapon.MakeShot(MovementInaccuracy, !bInputTest, bApplyKick);
     // Both traces use the same shot so only the aim timestamp differs.
-    const FVector LocalRay = Kick.RotateVector(FVector(1, Error.X, Error.Y).GetSafeNormal());
+    const FVector LocalRay = Shot.LocalDirection;
     const FVector Aim = PlayerCameraManager->GetCameraRotation().RotateVector(LocalRay);
     FHitResult Hit;
     FCollisionQueryParams Params(SCENE_QUERY_STAT(RangeShot), true, GetPawn());
@@ -644,10 +629,11 @@ void ARangeController::Shoot(int32 Index)
     ++Shots;
     if (bCheck && !bInputTest && StrafeStage < 13)
     {
-        bAimValid &= Shots == 1 ? SpeedUnits >= RangeRifle::Speed - 0.1 && Error.Size() > RangeRifle::Standing + RangeRifle::Spread
-            : SpeedUnits < 0.01 && Radius < RangeRifle::Standing + 0.0078;
-        bAimValid &= Error.Size() <= Radius + RangeRifle::Spread;
-        UE_LOG(LogTemp, Display, TEXT("Strafe shot %d speed=%.2f radius=%.6f offset=%.6f"), Shots, SpeedUnits, Radius, Error.Size());
+        bAimValid &= Shots == 1 ? SpeedUnits >= RangeRifle::Speed - 0.1 && Shot.SpreadOffset > RangeRifle::Standing + RangeRifle::Spread
+            : SpeedUnits < 0.01 && Shot.Inaccuracy < RangeRifle::Standing + 0.0078;
+        bAimValid &= Shot.SpreadOffset <= Shot.Inaccuracy + RangeRifle::Spread;
+        UE_LOG(LogTemp, Display, TEXT("Strafe shot %d speed=%.2f radius=%.6f offset=%.6f"),
+            Shots, SpeedUnits, Shot.Inaccuracy, Shot.SpreadOffset);
     }
     if (bInputTest)
     {
