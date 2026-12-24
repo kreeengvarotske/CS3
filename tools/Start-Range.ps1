@@ -2,12 +2,15 @@
 param(
     [string] $Engine = 'D:\CS3\Engine\UE_5.9',
     [switch] $Check,
+    [switch] $ShowWindow,
     [switch] $Benchmark,
     [switch] $InstancedMeshes,
     [switch] $FlatRender,
     [switch] $LowEffects,
     [switch] $ClickProbe,
     [switch] $AutoRecord,
+    [switch] $Windowed,
+    [switch] $NoVSync,
     [ValidateRange(25, 100)]
     [int] $BenchmarkScreenPercentage = 100,
     [ValidateRange(0.001, 0.5)]
@@ -23,6 +26,11 @@ if ($Benchmark -and ($Check -or $AutoRecord -or $ClickProbe)) {
 if ($PSBoundParameters.ContainsKey('BenchmarkScreenPercentage') -and !$Benchmark) {
     throw 'Use -BenchmarkScreenPercentage with -Benchmark.'
 }
+if ($ShowWindow -and !$Check) { throw 'Use -ShowWindow with -Check.' }
+if (($Windowed -or $NoVSync) -and ($Benchmark -or ($Check -and !$ShowWindow))) {
+    throw 'Window and VSync options require an interactive launch or -Check -ShowWindow.'
+}
+. "$PSScriptRoot\Game-Display.ps1"
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
 $build = Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat'
@@ -34,12 +42,31 @@ if (!(Test-Path -LiteralPath $build) -or !(Test-Path -LiteralPath $editor)) {
 if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)" }
 
 $commands = "t.MaxFPS $MaxFPS"
-if ($Benchmark) { $commands += ",r.ScreenPercentage $BenchmarkScreenPercentage" }
+$displayArguments = @('-windowed', '-ResX=1280', '-ResY=720')
+if ((!$Check -and !$Benchmark) -or $ShowWindow) {
+    $commands += ',' + (Get-GameDisplayCommands -NoVSync:$NoVSync)
+    $displayArguments = Get-GameDisplayArguments -Windowed:$Windowed
+} elseif ($Benchmark) {
+    $commands += ",r.VSync 0,r.ScreenPercentage $BenchmarkScreenPercentage"
+}
+if ($ShowWindow) {
+    $displaySettings = [ordered]@{
+        'r.VSync' = [int](!$NoVSync)
+        'r.DynamicRes.OperationMode' = 0
+        'r.ScreenPercentage' = 100
+        'r.SecondaryScreenPercentage.GameViewport' = 100
+        'r.AntiAliasingMethod' = 1
+        'r.FXAA.Quality' = 5
+        'r.MotionBlurQuality' = 0
+        'r.SSR.Quality' = 0
+    }
+    $commands += ',' + ($displaySettings.Keys -join ',')
+}
 if ($LowEffects) {
     $commands += ',r.AmbientOcclusionLevels 0,r.SSR.Quality 0,r.DepthOfFieldQuality 0,r.LensFlareQuality 0,r.MotionBlurQuality 0,r.SceneColorFringeQuality 0'
 }
-$options = @($project, '-game', '-dx11', '-culture=en', '-NoLiveCoding', '-windowed',
-    '-ResX=1280', '-ResY=720', '-nosplash', '-nop4', "-ExecCmds=$commands")
+$options = @($project, '-game', '-dx11', '-culture=en', '-NoLiveCoding',
+    '-nosplash', '-nop4', "-ExecCmds=$commands") + $displayArguments
 if ($InstancedMeshes) { $options += '-RangeInstancedMeshes' }
 if ($FlatRender) { $options += '-RangeFlatRender' }
 if (!$Check -and !$Benchmark) {
@@ -53,13 +80,22 @@ if (!$Check -and !$Benchmark) {
 
 $log = Join-Path $game "Saved\Logs\RangeCheck-$([guid]::NewGuid()).log"
 $mode = if ($Benchmark) { '-RangeBench' } else { '-RangeCheck' }
-$options += @($mode, '-unattended', '-RenderOffscreen', '-nosound', "-abslog=$log")
+$options += @($mode, '-nosound', "-abslog=$log")
+if (!$ShowWindow) { $options += @('-unattended', '-RenderOffscreen') }
 & $editor @options
 if ($LASTEXITCODE -ne 0) { throw "Unreal failed ($LASTEXITCODE). See $log" }
 $lines = Get-Content -LiteralPath $log
 $expectedLighting = if ($FlatRender) { 'flat' } else { 'standard' }
 if (!($lines -match "Range renderer lighting=$expectedLighting$")) {
     throw "Expected range renderer lighting=$expectedLighting. See $log"
+}
+if ($ShowWindow) {
+    foreach ($setting in $displaySettings.GetEnumerator()) {
+        $expectedValue = [regex]::Escape(('{0} = "{1}"' -f $setting.Key, $setting.Value))
+        if (!($lines -match "$expectedValue\s+LastSetBy:")) {
+            throw "Unexpected display setting $($setting.Key). See $log"
+        }
+    }
 }
 if ($Benchmark) {
     $capture = $lines | Select-String 'Capture SAVED: (\d+) samples (.+)$' | Select-Object -Last 1
