@@ -37,6 +37,8 @@ public:
     void ResetStamina() { StaminaPenalty = 0; StepDistance = 0; }
     virtual float GetGravityZ() const override;
     virtual float GetMaxSpeed() const override;
+    virtual void UpdateFromCompressedFlags(uint8 Flags) override;
+    virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
     virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
     virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
 

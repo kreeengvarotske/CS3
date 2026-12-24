@@ -2,6 +2,55 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 
+namespace
+{
+    class FSavedRangeMove : public FSavedMove_Character
+    {
+        using Super = FSavedMove_Character;
+    public:
+        bool bQuietWalk = false;
+
+        void Clear() override
+        {
+            Super::Clear();
+            bQuietWalk = false;
+        }
+
+        uint8 GetCompressedFlags() const override
+        {
+            return Super::GetCompressedFlags() | (bQuietWalk ? FLAG_Custom_0 : 0);
+        }
+
+        bool CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* Character, float MaxDelta) const override
+        {
+            const auto* Next = static_cast<const FSavedRangeMove*>(NewMove.Get());
+            return bQuietWalk == Next->bQuietWalk && Super::CanCombineWith(NewMove, Character, MaxDelta);
+        }
+
+        void SetMoveFor(ACharacter* Character, float MoveDeltaTime, const FVector& MoveAcceleration,
+            FNetworkPredictionData_Client_Character& ClientData) override
+        {
+            Super::SetMoveFor(Character, MoveDeltaTime, MoveAcceleration, ClientData);
+            bQuietWalk = CastChecked<URangeMovement>(Character->GetCharacterMovement())->bQuietWalk;
+        }
+
+        void PrepMoveFor(ACharacter* Character) override
+        {
+            Super::PrepMoveFor(Character);
+            CastChecked<URangeMovement>(Character->GetCharacterMovement())->bQuietWalk = bQuietWalk;
+        }
+    };
+
+    class FRangeClientPrediction : public FNetworkPredictionData_Client_Character
+    {
+    public:
+        explicit FRangeClientPrediction(const UCharacterMovementComponent& Movement)
+            : FNetworkPredictionData_Client_Character(Movement) {}
+
+        FSavedMovePtr AllocateNewMove() override { return FSavedMovePtr(new FSavedRangeMove()); }
+    };
+}
+
 namespace RangeRifle
 {
     constexpr double GroundFriction = 5.2;
@@ -108,6 +157,19 @@ float URangeMovement::GetMaxSpeed() const
     if (IsMovingOnGround() && bQuietWalk && !IsCrouching())
         return static_cast<float>(RangeRifle::WalkSpeed * RangeRifle::Unit);
     return Super::GetMaxSpeed();
+}
+
+void URangeMovement::UpdateFromCompressedFlags(uint8 Flags)
+{
+    Super::UpdateFromCompressedFlags(Flags);
+    bQuietWalk = (Flags & FSavedMove_Character::FLAG_Custom_0) != 0;
+}
+
+FNetworkPredictionData_Client* URangeMovement::GetPredictionData_Client() const
+{
+    if (!ClientPredictionData)
+        const_cast<URangeMovement*>(this)->ClientPredictionData = new FRangeClientPrediction(*this);
+    return ClientPredictionData;
 }
 
 void URangeMovement::BeginPlay()
