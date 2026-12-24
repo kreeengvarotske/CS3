@@ -14,7 +14,7 @@ void ARangeHUD::DrawHUD()
     const FLinearColor Mint(0.12f, 1.f, 0.72f);
     const FLinearColor Amber(1.f, 0.52f, 0.09f);
     const double Baseline = RangeRifle::Inaccuracy(0, PC->bCrouched);
-    const double MotionPenalty = RangeRifle::Inaccuracy(PC->SpeedUnits, PC->bCrouched) - Baseline;
+    const double MotionPenalty = RangeRifle::Inaccuracy(PC->SpeedUnits, PC->bCrouched, PC->bQuietWalk) - Baseline + PC->AirPenalty;
     const float Gap = 7.f + float(85 * (MotionPenalty + PC->Recoil.Penalty));
     for (float Sign : {-1.f, 1.f})
     {
@@ -32,7 +32,8 @@ void ARangeHUD::DrawHUD()
     UFont* Font = GEngine->GetMediumFont();
     DrawRect(Ink, X - 104, Canvas->SizeY - 103, 208, 34);
     DrawText(FString::Printf(TEXT("%.1f u/s"), PC->SpeedUnits), FLinearColor::White, X - 90, Canvas->SizeY - 94, Font);
-    const TCHAR* Stance = MotionPenalty > 0 ? TEXT("MOVING") : PC->bCrouched ? TEXT("CROUCHED") : TEXT("STEADY");
+    const TCHAR* Stance = PC->bInAir ? TEXT("AIR") : PC->bCrouched ? TEXT("CROUCHED") :
+        PC->bQuietWalk ? TEXT("WALK") : MotionPenalty > 0 ? TEXT("MOVING") : TEXT("STEADY");
     DrawText(Stance, MotionPenalty > 0 ? Amber : Mint,
         X + 16, Canvas->SizeY - 94, Font);
     const FRangeMagazine& Magazine = PC->GetMagazine();

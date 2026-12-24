@@ -171,8 +171,10 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     case 186: case 189: case 192: case 195: Key(EKeys::F6, IE_Released); break;
     }
     if (CheckFrame >= 112 && CheckFrame < 120) Axis(EKeys::MouseX, -10);
-    if (CheckFrame <= 200 || !GetPawn()) return;
-    const double Lateral = GetPawn()->GetVelocity().Y / RangeRifle::Unit;
+    const ACharacter* PlayerCharacter = GetCharacter();
+    if (CheckFrame <= 200 || !PlayerCharacter) return;
+    const FVector VelocityUnits = PlayerCharacter->GetVelocity() / RangeRifle::Unit;
+    const double Lateral = VelocityUnits.Y;
     if (CheckFrame == 201) Key(EKeys::D, IE_Pressed);
     if (StrafeStage == 0 && Lateral >= RangeRifle::Speed - 0.1)
     {
@@ -200,6 +202,47 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     {
         Key(EKeys::LeftMouseButton, IE_Released);
         StrafeStage = 5;
+    }
+    else if (StrafeStage == 5)
+    {
+        Key(EKeys::LeftShift, IE_Pressed);
+        Key(EKeys::W, IE_Pressed);
+        StrafeStage = 6;
+    }
+    else if (StrafeStage == 6 && VelocityUnits.X >= RangeRifle::WalkSpeed - 0.1)
+    {
+        bAimValid &= VelocityUnits.Size2D() <= RangeRifle::WalkSpeed + 0.1;
+        Key(EKeys::LeftShift, IE_Released);
+        Key(EKeys::W, IE_Released);
+        Key(EKeys::SpaceBar, IE_Pressed);
+        JumpCheckStartZ = PlayerCharacter->GetActorLocation().Z;
+        StrafeStage = 7;
+    }
+    else if (StrafeStage == 7 && PlayerCharacter->GetCharacterMovement()->IsFalling())
+    {
+        bAimValid &= VelocityUnits.Z > 250 && VelocityUnits.Z <= RangeRifle::JumpImpulse;
+        StrafeStage = 8;
+    }
+    else if (StrafeStage == 8)
+    {
+        const double Height = (PlayerCharacter->GetActorLocation().Z - JumpCheckStartZ) / RangeRifle::Unit;
+        JumpCheckApex = FMath::Max(JumpCheckApex, Height);
+        if (PlayerCharacter->GetCharacterMovement()->IsMovingOnGround())
+        {
+            bAimValid &= FMath::IsNearlyEqual(JumpCheckApex, 57.0, 3.0);
+            JumpCheckLandedAt = FPlatformTime::Seconds();
+            StrafeStage = 9;
+        }
+    }
+    else if (StrafeStage == 9)
+    {
+        bAimValid &= PlayerCharacter->GetCharacterMovement()->IsMovingOnGround();
+        if (FPlatformTime::Seconds() - JumpCheckLandedAt >= 0.1)
+        {
+            Key(EKeys::SpaceBar, IE_Released);
+            UE_LOG(LogTemp, Display, TEXT("Movement check jump height=%.2f units"), JumpCheckApex);
+            StrafeStage = 10;
+        }
     }
 }
 
@@ -290,9 +333,9 @@ void ARangeController::PlayerTick(float DeltaTime)
         bAimValid &= bMoved && Shots == 0 && RangePawn
             && RangePawn->GetActorLocation().Size2D() < 1 && GetControlRotation().IsNearlyZero();
     }
-    if (bCheck && (StrafeStage == 5 || CheckFrame >= 3000))
+    if (bCheck && (StrafeStage == 10 || CheckFrame >= 3000))
     {
-        const bool bPassed = bAimValid && StrafeStage == 5 && Shots == 2;
+        const bool bPassed = bAimValid && StrafeStage == 10 && Shots == 2;
         UE_LOG(LogTemp, Display, TEXT("RangeCheck %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"));
         ConsoleCommand(TEXT("Quit"));
         return;
@@ -305,6 +348,12 @@ void ARangeController::PlayerTick(float DeltaTime)
         RangePawn->Crouch();
     else
         RangePawn->UnCrouch();
+    URangeMovement* Movement = CastChecked<URangeMovement>(RangePawn->GetCharacterMovement());
+    Movement->bQuietWalk = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+    if (WasInputKeyJustPressed(EKeys::SpaceBar))
+        RangePawn->Jump();
+    if (!IsInputKeyDown(EKeys::SpaceBar))
+        RangePawn->StopJumping();
 
     const FRotator Heading(0, GetControlRotation().Yaw, 0);
     RangePawn->AddMovementInput(Heading.Vector(), int(IsInputKeyDown(EKeys::W)) - int(IsInputKeyDown(EKeys::S)));
@@ -322,7 +371,8 @@ void ARangeController::PlayerTick(float DeltaTime)
     {
         const double ResetHeight = bCrouched ? RangePawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 6.0 : 94.0;
         RangePawn->TeleportTo(FVector(0, 0, ResetHeight), FRotator::ZeroRotator);
-        RangePawn->GetMovementComponent()->StopMovementImmediately();
+        Movement->StopMovementImmediately();
+        RangePawn->StopJumping();
         SetControlRotation(FRotator::ZeroRotator);
         Shots = Hits = 0;
         HeadHits = 0;
@@ -379,6 +429,13 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
         SpeedUnits = GetPawn()->GetVelocity().Size2D() / RangeRifle::Unit;
         const ACharacter* PlayerCharacter = GetCharacter();
         bCrouched = PlayerCharacter && PlayerCharacter->bIsCrouched;
+        if (PlayerCharacter)
+        {
+            const auto* Movement = CastChecked<URangeMovement>(PlayerCharacter->GetCharacterMovement());
+            bInAir = Movement->IsFalling();
+            bQuietWalk = Movement->bQuietWalk && !bCrouched && !bInAir;
+            AirPenalty = bInAir ? RangeRifle::AirInaccuracy(Movement->Velocity.Z / RangeRifle::Unit) : 0;
+        }
         if (bCheck)
         {
             for (int32 Index = 0; Index < PendingShots; ++Index) Shoot(Index);
@@ -414,7 +471,7 @@ void ARangeController::Shoot(int32 Index)
         return FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (ShotRandom.FRand() * Radius);
     };
     const bool bInputTest = bCheck && CheckFrame <= 200;
-    const double Radius = RangeRifle::Inaccuracy(SpeedUnits, bCrouched) + Recoil.Penalty;
+    const double Radius = RangeRifle::Inaccuracy(SpeedUnits, bCrouched, bQuietWalk) + Recoil.Penalty + AirPenalty;
     FVector2D Error = FVector2D::ZeroVector;
     if (!bInputTest)
     {

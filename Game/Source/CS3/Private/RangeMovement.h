@@ -11,12 +11,16 @@ namespace RangeRifle
     constexpr double Speed = 215.0;
     constexpr double Accurate = Speed * 0.34;
     constexpr double CrouchSpeed = Accurate;
+    constexpr double WalkSpeed = Speed * 0.52;
+    constexpr double JumpImpulse = 301.993377;
+    constexpr double Gravity = 800.0;
     constexpr double Spread = 0.0006;
     constexpr double Standing = 0.00641;
     constexpr double Crouched = 0.00481;
     constexpr double Moving = 0.17506;
     constexpr double RangeCm = 8192 * Unit;
-    double Inaccuracy(double SpeedUnits, bool bCrouched = false);
+    double Inaccuracy(double SpeedUnits, bool bCrouched = false, bool bQuietWalk = false);
+    double AirInaccuracy(double VerticalSpeedUnits);
     bool CheckMovement();
 }
 
@@ -26,6 +30,9 @@ class URangeMovement : public UCharacterMovementComponent
     GENERATED_BODY()
 public:
     URangeMovement();
+    bool bQuietWalk = false;
+    virtual float GetGravityZ() const override;
+    virtual float GetMaxSpeed() const override;
     virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
 };
 
