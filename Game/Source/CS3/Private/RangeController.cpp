@@ -291,26 +291,56 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     else if (StrafeStage == 14)
     {
         Key(EKeys::R, IE_Released);
+        Key(EKeys::B, IE_Pressed);
         StrafeStage = 15;
     }
     else if (StrafeStage == 15 && PlayerCharacter->GetCharacterMovement()->IsMovingOnGround())
     {
+        Key(EKeys::B, IE_Released);
         Key(EKeys::LeftMouseButton, IE_Pressed);
         StrafeStage = 16;
     }
     else if (StrafeStage == 16 && BurstShots == 4)
     {
         Key(EKeys::LeftMouseButton, IE_Released);
-        bAimValid &= Eliminations == 1 && LastHealth == 0 && BurstDamage == 100 &&
+        bAimValid &= TargetGear == ERangeGear::Vest && LastHit.RemainingArmor == 100 &&
+            LastHit.PotentialDamage == 141 && Eliminations == 1 && LastHit.RemainingHealth == 0 && BurstDamage == 100 &&
             HeadHits == 1 && BurstHits == 1 && HitMask == 1 && HeadMask == 1;
         UE_LOG(LogTemp, Display, TEXT("Range damage burst hits=%d hp=%d damage=%d KOs=%d"),
-            BurstHits, LastHealth, BurstDamage, Eliminations);
-        ConsoleCommand(TEXT("Shot"));
+            BurstHits, LastHit.RemainingHealth, BurstDamage, Eliminations);
         StrafeStage = 17;
     }
     else if (StrafeStage == 17)
     {
+        Key(EKeys::B, IE_Pressed);
         StrafeStage = 18;
+    }
+    else if (StrafeStage == 18)
+    {
+        Key(EKeys::B, IE_Released);
+        Key(EKeys::R, IE_Pressed);
+        StrafeStage = 19;
+    }
+    else if (StrafeStage == 19)
+    {
+        Key(EKeys::R, IE_Released);
+        if (!PlayerCharacter->GetCharacterMovement()->IsMovingOnGround()) return;
+        Key(EKeys::LeftMouseButton, IE_Pressed);
+        StrafeStage = 20;
+    }
+    else if (StrafeStage == 20)
+    {
+        Key(EKeys::LeftMouseButton, IE_Released);
+        bAimValid &= TargetGear == ERangeGear::VestHelmet && LastHit.PotentialDamage == 109 &&
+            LastHit.RemainingArmor == 84 && Eliminations == 1 && LastHit.HealthDamage == 100;
+        UE_LOG(LogTemp, Display, TEXT("Helmet hit damage=%d armor=%d distance=%.1f cm"),
+            LastHit.PotentialDamage, LastHit.RemainingArmor, LastHit.DistanceCm);
+        ConsoleCommand(TEXT("Shot"));
+        StrafeStage = 21;
+    }
+    else if (StrafeStage == 21)
+    {
+        StrafeStage = 22;
     }
 }
 
@@ -404,16 +434,31 @@ void ARangeController::PlayerTick(float DeltaTime)
         bAimValid &= bMoved && Shots == 0 && RangePawn
             && RangePawn->GetActorLocation().Size2D() < 1 && GetControlRotation().IsNearlyZero();
     }
-    if (bCheck && (StrafeStage == 18 || CheckFrame >= 8000))
+    if (bCheck && (StrafeStage == 22 || CheckFrame >= 8000))
     {
-        const bool bPassed = bAimValid && StrafeStage == 18 && Shots == 4;
+        const bool bPassed = bAimValid && StrafeStage == 22 && Shots == 1;
         UE_LOG(LogTemp, Display, TEXT("RangeCheck %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"));
         ConsoleCommand(TEXT("Quit"));
         return;
     }
     if (!RangePawn) return;
     ARangeMode* Mode = GetWorld()->GetAuthGameMode<ARangeMode>();
-    if (Mode) Mode->UpdateDummies(DeltaTime);
+    if (Mode)
+    {
+        Mode->UpdateDummies(DeltaTime);
+        if (WasInputKeyJustPressed(EKeys::B))
+        {
+            switch (Mode->Gear)
+            {
+                case ERangeGear::None: Mode->Gear = ERangeGear::Vest; break;
+                case ERangeGear::Vest: Mode->Gear = ERangeGear::VestHelmet; break;
+                case ERangeGear::VestHelmet: Mode->Gear = ERangeGear::None; break;
+            }
+            Mode->ResetDummies();
+            LastHit = {};
+        }
+        TargetGear = Mode->Gear;
+    }
 
     if (bCheck && (CheckFrame == 168 || CheckFrame == 171))
         bAimValid &= bCrouched == (CheckFrame == 168);
@@ -452,7 +497,7 @@ void ARangeController::PlayerTick(float DeltaTime)
         HeadHits = 0;
         BurstHits = BurstShots = 0;
         BurstDamage = Eliminations = 0;
-        LastHealth = -1;
+        LastHit = {};
         if (Mode) Mode->ResetDummies();
         HitMask = HeadMask = 0;
         LastZone.Reset();
@@ -539,7 +584,7 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
                     Recoil.BurstShots = 0;
                     BurstHits = BurstShots = 0;
                     BurstDamage = 0;
-                    LastHealth = -1;
+                    LastHit = {};
                     HitMask = HeadMask = 0;
                 }
                 bNewBurstPending = false;
@@ -647,9 +692,9 @@ void ARangeController::Shoot(int32 Index)
     {
         if (ARangeMode* Mode = GetWorld()->GetAuthGameMode<ARangeMode>())
         {
-            const int32 Applied = Mode->HitDummy(Target, LastHealth);
-            BurstDamage += Applied;
-            if (Applied > 0 && LastHealth == 0) ++Eliminations;
+            LastHit = Mode->HitDummy(Hit);
+            BurstDamage += LastHit.HealthDamage;
+            if (LastHit.HealthDamage > 0 && LastHit.RemainingHealth == 0) ++Eliminations;
         }
     }
 }

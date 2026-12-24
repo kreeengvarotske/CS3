@@ -6,6 +6,7 @@
 #include "GameFramework/PlayerController.h"
 #include "RangeMagazine.h"
 #include "RangeRecoil.h"
+#include "RangeDamage.h"
 #include "Range.generated.h"
 
 struct FRangeInputSample
@@ -28,8 +29,9 @@ struct FRangeDummy
 {
     TArray<TWeakObjectPtr<AActor>> Parts;
     int32 Health = 100;
+    int32 Armor = 0;
     float RespawnTime = 0;
-    void SetActive(bool bActive);
+    void SetActive(bool bActive, ERangeGear Gear);
 };
 
 UCLASS()
@@ -41,7 +43,8 @@ public:
     virtual void RestartPlayer(AController* NewPlayer) override;
     virtual void InitGame(const FString& Map, const FString& Options, FString& Error) override;
     TWeakObjectPtr<AActor> CenterTarget;
-    int32 HitDummy(AActor* Part, int32& RemainingHealth);
+    FRangeDamage HitDummy(const FHitResult& Hit);
+    ERangeGear Gear = ERangeGear::None;
     void UpdateDummies(float DeltaTime);
     void ResetDummies();
     bool CheckDummies();
@@ -68,7 +71,8 @@ public:
     int32 BurstHits = 0;
     int32 BurstDamage = 0;
     int32 Eliminations = 0;
-    int32 LastHealth = -1;
+    FRangeDamage LastHit;
+    ERangeGear TargetGear = ERangeGear::None;
     int32 BurstShots = 0;
     FString LastZone;
     uint32 HitMask = 0;

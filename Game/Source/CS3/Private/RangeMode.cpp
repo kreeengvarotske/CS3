@@ -10,7 +10,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/Material.h"
 
-void FRangeDummy::SetActive(bool bActive)
+void FRangeDummy::SetActive(bool bActive, ERangeGear Gear)
 {
     for (const auto& Part : Parts)
     {
@@ -19,25 +19,25 @@ void FRangeDummy::SetActive(bool bActive)
         Part->SetActorEnableCollision(bActive);
     }
     Health = bActive ? 100 : 0;
+    Armor = bActive && Gear != ERangeGear::None ? 100 : 0;
     RespawnTime = bActive ? 0.f : 1.f;
 }
 
-int32 ARangeMode::HitDummy(AActor* Part, int32& RemainingHealth)
+FRangeDamage ARangeMode::HitDummy(const FHitResult& Hit)
 {
+    AActor* Part = Hit.GetActor();
+    if (!Part) return {};
     for (FRangeDummy& Dummy : Dummies)
     {
         if (!Dummy.Health || !Dummy.Parts.Contains(Part)) continue;
-        int32 Damage = 36;
-        if (Part->ActorHasTag(TEXT("Head"))) Damage *= 4;
-        else if (Part->ActorHasTag(TEXT("Hip"))) Damage = Damage * 5 / 4;
-        else if (Part->ActorHasTag(TEXT("Leg"))) Damage = Damage * 3 / 4;
-        const int32 Applied = FMath::Min(Damage, Dummy.Health);
-        Dummy.Health -= Applied;
-        RemainingHealth = Dummy.Health;
-        if (Dummy.Health == 0) Dummy.SetActive(false);
-        return Applied;
+        const auto Result = RangeRifle::ResolveHit(Part->Tags.Last(), Hit.Distance, Dummy.Health,
+            Dummy.Armor, Gear == ERangeGear::VestHelmet);
+        Dummy.Health = Result.RemainingHealth;
+        Dummy.Armor = Result.RemainingArmor;
+        if (Dummy.Health == 0) Dummy.SetActive(false, Gear);
+        return Result;
     }
-    return 0;
+    return {};
 }
 
 void ARangeMode::UpdateDummies(float DeltaTime)
@@ -46,13 +46,13 @@ void ARangeMode::UpdateDummies(float DeltaTime)
     {
         if (Dummy.Health > 0) continue;
         Dummy.RespawnTime -= DeltaTime;
-        if (Dummy.RespawnTime <= 0) Dummy.SetActive(true);
+        if (Dummy.RespawnTime <= 0) Dummy.SetActive(true, Gear);
     }
 }
 
 void ARangeMode::ResetDummies()
 {
-    for (FRangeDummy& Dummy : Dummies) Dummy.SetActive(true);
+    for (FRangeDummy& Dummy : Dummies) Dummy.SetActive(true, Gear);
 }
 
 bool ARangeMode::CheckDummies()
@@ -64,18 +64,31 @@ bool ARangeMode::CheckDummies()
         FHitResult Hit;
         GetWorld()->LineTraceSingleByChannel(Hit, FVector(900, Center.Y, Height),
             FVector(1100, Center.Y, Height), ECC_Visibility);
-        return Hit.GetActor();
+        return Hit;
     };
-    int32 Health = 0;
-    bool bValid = HitDummy(Trace(115), Health) == 36 && Health == 64;
-    bValid &= HitDummy(Trace(78), Health) == 45 && Health == 19;
-    bValid &= HitDummy(Trace(115), Health) == 19 && Health == 0;
-    UpdateDummies(0.5f);
-    bValid &= !Trace(160) && !Trace(115) && Dummies[0].Health == 100 && Dummies[2].Health == 100;
-    UpdateDummies(0.5f);
-    bValid &= HitDummy(Trace(160), Health) == 100 && Health == 0;
+    const ERangeGear SavedGear = Gear;
+    Gear = ERangeGear::None;
     ResetDummies();
-    return bValid && Trace(160) == CenterTarget.Get();
+    bool bValid = RangeRifle::CheckDamage();
+    bValid &= HitDummy(Trace(115)).RemainingHealth == 65;
+    bValid &= HitDummy(Trace(78)).RemainingHealth == 21;
+    bValid &= HitDummy(Trace(115)).HealthDamage == 21;
+    UpdateDummies(0.5f);
+    bValid &= !Trace(160).GetActor() && !Trace(115).GetActor() && Dummies[0].Health == 100 && Dummies[2].Health == 100;
+    UpdateDummies(0.5f);
+    bValid &= HitDummy(Trace(160)).HealthDamage == 100;
+    Gear = ERangeGear::Vest;
+    ResetDummies();
+    bValid &= HitDummy(Trace(115)).RemainingArmor == 95;
+    bValid &= HitDummy(Trace(160)).RemainingArmor == 95;
+    Gear = ERangeGear::VestHelmet;
+    ResetDummies();
+    bValid &= HitDummy(Trace(160)).RemainingArmor == 83;
+    UpdateDummies(1.f);
+    bValid &= Dummies[1].Armor == 100 && Dummies[1].Health == 100;
+    Gear = SavedGear;
+    ResetDummies();
+    return bValid && Trace(160).GetActor() == CenterTarget.Get();
 }
 
 ARangeMode::ARangeMode()

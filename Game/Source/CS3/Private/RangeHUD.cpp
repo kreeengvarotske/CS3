@@ -45,29 +45,39 @@ void ARangeHUD::DrawHUD()
     DrawRect(Ink, Canvas->SizeX - 268, Canvas->SizeY - 103, 244, 34);
     DrawText(Ammo, Magazine.Rounds > 0 && !Magazine.IsReloading() ? Mint : Amber,
         Canvas->SizeX - 254, Canvas->SizeY - 94, Font);
-    DrawRect(Ink, 24, 24, 244, 92);
-    DrawRect(Mint, 24, 24, 3, 92);
+    DrawRect(Ink, 24, 24, 244, 118);
+    DrawRect(Mint, 24, 24, 3, 118);
     DrawText(TEXT("CS3   /   RANGE 01"), Mint, 40, 32, Font, 1.15f);
     DrawText(FString::Printf(TEXT("HITS   %d     /     SHOTS   %d"), PC->Hits, PC->Shots),
         FLinearColor::White, 40, 58, Font);
     const TCHAR* Motion = PC->TargetSpeed == 0 ? TEXT("STATIC") : PC->TargetSpeed == 1 ? TEXT("SLOW") : TEXT("FAST");
     DrawText(FString::Printf(TEXT("T   %s       HEAD   %d"), Motion, PC->HeadHits), Amber, 40, 87, Font);
+    const TCHAR* Gear = PC->TargetGear == ERangeGear::None ? TEXT("UNARMORED") :
+        PC->TargetGear == ERangeGear::Vest ? TEXT("VEST") : TEXT("VEST + HELMET");
+    DrawText(FString::Printf(TEXT("B   %s"), Gear), Mint, 40, 113, Font);
     if (PC->BurstShots > 0)
     {
-        DrawRect(Ink, 24, 122, 244, 75);
-        const FString HP = PC->LastHealth >= 0 ? FString::FromInt(PC->LastHealth) : TEXT("--");
-        DrawText(FString::Printf(TEXT("DMG %d     HP %s     KOs %d"), PC->BurstDamage, *HP, PC->Eliminations),
-            PC->LastHealth == 0 ? Amber : FLinearColor::White, 40, 172, Font);
+        const auto& Hit = PC->LastHit;
+        DrawRect(Ink, 24, 148, 244, Hit.HealthDamage ? 124 : 75);
+        DrawText(FString::Printf(TEXT("DMG %d      KOs %d"), PC->BurstDamage, PC->Eliminations),
+            FLinearColor::White, 40, 198, Font);
+        if (Hit.HealthDamage)
+        {
+            DrawText(FString::Printf(TEXT("HP %d    AP %d    %.1f m"), Hit.RemainingHealth, Hit.RemainingArmor,
+                Hit.DistanceCm / 100), Hit.RemainingHealth == 0 ? Amber : Mint, 40, 223, Font);
+            DrawText(FString::Printf(TEXT("LAST HIT   %d   /   APPLIED   %d"), Hit.PotentialDamage, Hit.HealthDamage),
+                FLinearColor::White, 40, 246, Font);
+        }
         DrawText(FString::Printf(TEXT("BURST   %d / %d"), PC->BurstHits, PC->BurstShots),
-            FLinearColor::White, 40, 129, Font);
-        DrawText(PC->LastZone, PC->LastZone == TEXT("HEAD") ? Amber : FLinearColor::White, 190, 129, Font);
+            FLinearColor::White, 40, 155, Font);
+        DrawText(PC->LastZone, PC->LastZone == TEXT("HEAD") ? Amber : FLinearColor::White, 190, 155, Font);
         const FLinearColor Miss(0.32f, 0.38f, 0.43f);
         for (int32 I = 0; I < PC->BurstShots; ++I)
         {
             const uint32 Bit = 1u << I;
             const bool bHead = (PC->HeadMask & Bit) != 0;
             const FLinearColor Color = bHead ? Amber : (PC->HitMask & Bit) ? Mint : Miss;
-            DrawRect(Color, 40 + I * 7, bHead ? 149 : 153, 5, bHead ? 12 : 8);
+            DrawRect(Color, 40 + I * 7, bHead ? 175 : 179, 5, bHead ? 12 : 8);
         }
     }
     const float StatsX = Canvas->SizeX - 260;
