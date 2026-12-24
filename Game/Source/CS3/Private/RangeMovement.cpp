@@ -8,7 +8,7 @@ namespace RangeRifle
 
     // Work in movement units. Opposite input fights the remaining velocity;
     // releasing both keys only applies ground friction.
-    static FVector Advance(FVector V, FVector Wish, double Seconds)
+    static FVector Advance(FVector V, FVector Wish, double Seconds, double MaxSpeed = Speed)
     {
         while (Seconds > 0)
         {
@@ -20,17 +20,19 @@ namespace RangeRifle
                 const double Drop = FMath::Max(Length, StopSpeed) * GroundFriction * Dt;
                 V *= FMath::Max(0., 1. - Drop / Length);
             }
-            const double Room = FMath::Max(0., Speed - FVector::DotProduct(V, Wish));
+            const double Room = FMath::Max(0., MaxSpeed - FVector::DotProduct(V, Wish));
             V += Wish * FMath::Min(Room, Accelerate * Speed * Dt);
-            V = V.GetClampedToMaxSize2D(Speed);
+            V = V.GetClampedToMaxSize2D(MaxSpeed);
         }
         return V;
     }
 
-    double Inaccuracy(double SpeedUnits)
+    double Inaccuracy(double SpeedUnits, bool bCrouched)
     {
-        const double Scale = FMath::Clamp((SpeedUnits - Accurate) / (0.95 * Speed - Accurate), 0., 1.);
-        return Standing + Moving * FMath::Sqrt(FMath::Sqrt(Scale));
+        const double Baseline = bCrouched ? Crouched : Standing;
+        if (SpeedUnits <= Accurate + UE_KINDA_SMALL_NUMBER) return Baseline;
+        const double Scale = FMath::Min((SpeedUnits - Accurate) / (0.95 * Speed - Accurate), 1.);
+        return Baseline + Moving * FMath::Sqrt(FMath::Sqrt(Scale));
     }
 
     bool CheckMovement()
@@ -56,7 +58,9 @@ namespace RangeRifle
                 Advance(Counter, -Right, 0.2).Y >= 0 || !Advance(Release, FVector::ZeroVector, 0.5).IsNearlyZero())
                 return false;
         }
-        return Inaccuracy(Accurate) == Standing && Inaccuracy(0.95 * Speed) == Standing + Moving;
+        const FVector CrouchWalk = Advance(FVector::ZeroVector, Right, 1., CrouchSpeed);
+        return CrouchWalk.Equals(Right * CrouchSpeed, 0.001) && Inaccuracy(CrouchSpeed, true) == Crouched &&
+            Inaccuracy(Accurate) == Standing && Inaccuracy(0.95 * Speed) == Standing + Moving;
     }
 }
 
@@ -67,7 +71,9 @@ ARangeCharacter::ARangeCharacter(const FObjectInitializer& Init)
 
 URangeMovement::URangeMovement()
 {
-    MaxWalkSpeed = RangeRifle::Speed * RangeRifle::Unit;
+    MaxWalkSpeed = static_cast<float>(RangeRifle::Speed * RangeRifle::Unit);
+    MaxWalkSpeedCrouched = static_cast<float>(RangeRifle::CrouchSpeed * RangeRifle::Unit);
+    GetNavAgentPropertiesRef().bCanCrouch = true;
 }
 
 void URangeMovement::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)
@@ -78,5 +84,7 @@ void URangeMovement::CalcVelocity(float DeltaTime, float Friction, bool bFluid, 
         return;
     }
     const FVector Planar(Velocity.X, Velocity.Y, 0);
-    Velocity = RangeRifle::Advance(Planar / RangeRifle::Unit, Acceleration.GetSafeNormal2D(), DeltaTime) * RangeRifle::Unit;
+    const double MaxSpeed = IsCrouching() ? RangeRifle::CrouchSpeed : RangeRifle::Speed;
+    Velocity = RangeRifle::Advance(Planar / RangeRifle::Unit, Acceleration.GetSafeNormal2D(),
+        DeltaTime, MaxSpeed) * RangeRifle::Unit;
 }

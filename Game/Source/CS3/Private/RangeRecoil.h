@@ -11,15 +11,16 @@ struct FRangeRecoil
     double Penalty = 0;
     int32 BurstShots = 0;
 
-    double RecoverySeconds() const
+    double RecoverySeconds(bool bCrouched = false) const
     {
         const double Blend = FMath::Clamp((BurstShots - 2) / 3.0, 0.0, 1.0);
-        return FMath::Lerp(InitialRecovery, FinalRecovery, Blend);
+        return bCrouched ? FMath::Lerp(0.305257, 0.419728, Blend) :
+            FMath::Lerp(InitialRecovery, FinalRecovery, Blend);
     }
 
-    void Recover(double DeltaSeconds)
+    void Recover(double DeltaSeconds, bool bCrouched = false)
     {
-        Penalty *= FMath::Pow(0.1, DeltaSeconds / RecoverySeconds());
+        Penalty *= FMath::Pow(0.1, DeltaSeconds / RecoverySeconds(bCrouched));
         if (Penalty < 0.000001) Penalty = 0;
     }
 

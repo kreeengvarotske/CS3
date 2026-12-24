@@ -3,6 +3,7 @@
 #include "RangeClickProbe.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PawnMovementComponent.h"
@@ -162,6 +163,8 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     case 130: Key(EKeys::W, IE_Released); break;
     case 161: Key(EKeys::R, IE_Pressed); break;
     case 162: Key(EKeys::R, IE_Released); break;
+    case 166: Key(EKeys::LeftControl, IE_Pressed); break;
+    case 169: Key(EKeys::LeftControl, IE_Released); break;
     case 164: case 173: case 182: Key(EKeys::T, IE_Pressed); break;
     case 165: case 174: case 183: Key(EKeys::T, IE_Released); break;
     case 185: case 188: case 191: case 194: Key(EKeys::F6, IE_Pressed); break;
@@ -225,7 +228,9 @@ void ARangeController::PlayerTick(float DeltaTime)
     MaxFPS = Cap->GetFloat();
     AA = Method->GetInt();
     MarkerTime = FMath::Max(0.f, MarkerTime - DeltaTime);
-    Recoil.Recover(DeltaTime);
+    const ACharacter* PlayerCharacter = GetCharacter();
+    bCrouched = PlayerCharacter && PlayerCharacter->bIsCrouched;
+    Recoil.Recover(DeltaTime, bCrouched);
     const double Now = FPlatformTime::Seconds();
     if (LastTime == 0) WindowStart = Now;
     if (LastTime > 0 && Now > LastTime)
@@ -294,6 +299,13 @@ void ARangeController::PlayerTick(float DeltaTime)
     }
     if (!RangePawn) return;
 
+    if (bCheck && (CheckFrame == 168 || CheckFrame == 171))
+        bAimValid &= bCrouched == (CheckFrame == 168);
+    if (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl))
+        RangePawn->Crouch();
+    else
+        RangePawn->UnCrouch();
+
     const FRotator Heading(0, GetControlRotation().Yaw, 0);
     RangePawn->AddMovementInput(Heading.Vector(), int(IsInputKeyDown(EKeys::W)) - int(IsInputKeyDown(EKeys::S)));
     RangePawn->AddMovementInput(Heading.RotateVector(FVector::RightVector),
@@ -308,7 +320,8 @@ void ARangeController::PlayerTick(float DeltaTime)
     }
     if (WasInputKeyJustPressed(EKeys::R))
     {
-        RangePawn->TeleportTo(FVector(0, 0, 94), FRotator::ZeroRotator);
+        const double ResetHeight = bCrouched ? RangePawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 6.0 : 94.0;
+        RangePawn->TeleportTo(FVector(0, 0, ResetHeight), FRotator::ZeroRotator);
         RangePawn->GetMovementComponent()->StopMovementImmediately();
         SetControlRotation(FRotator::ZeroRotator);
         Shots = Hits = 0;
@@ -364,6 +377,8 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
     if (PlayerCameraManager && GetPawn())
     {
         SpeedUnits = GetPawn()->GetVelocity().Size2D() / RangeRifle::Unit;
+        const ACharacter* PlayerCharacter = GetCharacter();
+        bCrouched = PlayerCharacter && PlayerCharacter->bIsCrouched;
         if (bCheck)
         {
             for (int32 Index = 0; Index < PendingShots; ++Index) Shoot(Index);
@@ -399,7 +414,7 @@ void ARangeController::Shoot(int32 Index)
         return FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (ShotRandom.FRand() * Radius);
     };
     const bool bInputTest = bCheck && CheckFrame <= 200;
-    const double Radius = RangeRifle::Inaccuracy(SpeedUnits) + Recoil.Penalty;
+    const double Radius = RangeRifle::Inaccuracy(SpeedUnits, bCrouched) + Recoil.Penalty;
     FVector2D Error = FVector2D::ZeroVector;
     if (!bInputTest)
     {

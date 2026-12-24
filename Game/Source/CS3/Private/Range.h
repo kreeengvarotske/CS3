@@ -52,6 +52,7 @@ public:
     int32 Hits = 0;
     int32 HeadHits = 0;
     double SpeedUnits = 0;
+    bool bCrouched = false;
     FRangeRecoil Recoil;
     FRandomStream ShotRandom;
     int32 TargetSpeed = 0;
