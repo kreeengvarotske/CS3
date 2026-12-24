@@ -28,8 +28,8 @@ static bool CheckMagazine()
         }
         if (Magazine.Rounds != 0 || Magazine.Tick(3, true, true, false)) return false;
         if (Magazine.Tick(4, false, false, true) || !Magazine.IsReloading()) return false;
-        if (Magazine.Tick(6.49, true, true, true)) return false;
-        if (Magazine.Tick(6.5, false, false, false) || Magazine.IsReloading() ||
+        if (Magazine.Tick(4 + FRangeMagazine::ReloadSeconds - 0.01, true, true, true)) return false;
+        if (Magazine.Tick(4 + FRangeMagazine::ReloadSeconds, false, false, false) || Magazine.IsReloading() ||
             Magazine.Rounds != FRangeMagazine::Capacity)
             return false;
         if (!Magazine.Tick(7, true, false, false) || Magazine.Tick(7.05, true, false, false) ||
@@ -52,6 +52,16 @@ void ARangeController::BeginPlay()
         const bool bMagazineValid = CheckMagazine();
         UE_LOG(LogTemp, Display, TEXT("Magazine check %s"), bMagazineValid ? TEXT("PASS") : TEXT("FAIL"));
         bAimValid &= bMagazineValid;
+        FRangeRecoil Tap, Burst;
+        Tap.RegisterShot();
+        for (int32 Shot = 0; Shot < 5; ++Shot) Burst.RegisterShot();
+        Tap.Recover(FRangeRecoil::InitialRecovery);
+        Burst.Recover(FRangeRecoil::InitialRecovery);
+        const bool bRecoilValid = FMath::IsNearlyEqual(Tap.Penalty, FRangeRecoil::FirePenalty * 0.1) &&
+            Burst.Penalty > 5 * Tap.Penalty && Burst.RecoverySeconds() == FRangeRecoil::FinalRecovery &&
+            Burst.ShotKick().Pitch > Tap.ShotKick().Pitch;
+        UE_LOG(LogTemp, Display, TEXT("Recoil recovery check %s"), bRecoilValid ? TEXT("PASS") : TEXT("FAIL"));
+        bAimValid &= bRecoilValid;
     }
     if (!bCheck && FParse::Param(FCommandLine::Get(), TEXT("RangeBench")))
         BenchmarkStart = FPlatformTime::Seconds();
@@ -215,8 +225,7 @@ void ARangeController::PlayerTick(float DeltaTime)
     MaxFPS = Cap->GetFloat();
     AA = Method->GetInt();
     MarkerTime = FMath::Max(0.f, MarkerTime - DeltaTime);
-    ShotPenalty *= FMath::Pow(0.1, double(DeltaTime) / 0.368);
-    if (ShotPenalty < 0.000001) ShotPenalty = 0;
+    Recoil.Recover(DeltaTime);
     const double Now = FPlatformTime::Seconds();
     if (LastTime == 0) WindowStart = Now;
     if (LastTime > 0 && Now > LastTime)
@@ -304,7 +313,7 @@ void ARangeController::PlayerTick(float DeltaTime)
         SetControlRotation(FRotator::ZeroRotator);
         Shots = Hits = 0;
         HeadHits = 0;
-        ShotPenalty = 0;
+        Recoil = {};
         Magazine = {};
         PendingShots = 0;
         bWaitForTriggerRelease = IsInputKeyDown(EKeys::LeftMouseButton);
@@ -365,11 +374,15 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
             const bool bHeld = IsInputKeyDown(EKeys::LeftMouseButton);
             const bool bCanFire = !bWaitForTriggerRelease;
             if (!bHeld) bWaitForTriggerRelease = false;
+            if (!bHeld || PendingShots > 0) bNewBurstPending = true;
             if (Magazine.Tick(LastTime, bCanFire && PendingShots > 0, bCanFire && bHeld,
                 WasInputKeyJustPressed(EKeys::E)))
             {
+                if (bNewBurstPending) Recoil.BurstShots = 0;
+                bNewBurstPending = false;
                 Shoot(PendingShots > 0 ? 0 : INDEX_NONE);
             }
+            if (Magazine.IsReloading()) bNewBurstPending = true;
         }
     }
     if (ClickProbe) ClickProbe->Reset();
@@ -386,16 +399,17 @@ void ARangeController::Shoot(int32 Index)
         return FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * (ShotRandom.FRand() * Radius);
     };
     const bool bInputTest = bCheck && CheckFrame <= 200;
-    const double Radius = RangeRifle::Inaccuracy(SpeedUnits) + ShotPenalty;
+    const double Radius = RangeRifle::Inaccuracy(SpeedUnits) + Recoil.Penalty;
     FVector2D Error = FVector2D::ZeroVector;
     if (!bInputTest)
     {
         Error = Sample(Radius);
         Error += Sample(RangeRifle::Spread);
     }
-    ShotPenalty += 0.0078;
+    const FRotator Kick = bCheck ? FRotator::ZeroRotator : Recoil.ShotKick();
+    Recoil.RegisterShot();
     // Both traces use the same shot so only the aim timestamp differs.
-    const FVector LocalRay = FVector(1, Error.X, Error.Y).GetSafeNormal();
+    const FVector LocalRay = Kick.RotateVector(FVector(1, Error.X, Error.Y).GetSafeNormal());
     const FVector Aim = PlayerCameraManager->GetCameraRotation().RotateVector(LocalRay);
     FHitResult Hit;
     FCollisionQueryParams Params(SCENE_QUERY_STAT(RangeShot), true, GetPawn());

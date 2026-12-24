@@ -6,7 +6,7 @@ struct FRangeMagazine
 {
     static constexpr int32 Capacity = 30;
     static constexpr double CycleSeconds = 0.1;
-    static constexpr double ReloadSeconds = 2.5;
+    static constexpr double ReloadSeconds = 2.43;
 
     int32 Rounds = Capacity;
     bool IsReloading() const { return ReloadUntil > 0; }

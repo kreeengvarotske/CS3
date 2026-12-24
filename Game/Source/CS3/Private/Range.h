@@ -5,6 +5,7 @@
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
 #include "RangeMagazine.h"
+#include "RangeRecoil.h"
 #include "Range.generated.h"
 
 struct FRangeInputSample
@@ -51,7 +52,7 @@ public:
     int32 Hits = 0;
     int32 HeadHits = 0;
     double SpeedUnits = 0;
-    double ShotPenalty = 0;
+    FRangeRecoil Recoil;
     FRandomStream ShotRandom;
     int32 TargetSpeed = 0;
     double TargetPhase = 0;
@@ -76,6 +77,7 @@ private:
     int32 PendingShots = 0;
     FRangeMagazine Magazine;
     bool bWaitForTriggerRelease = false;
+    bool bNewBurstPending = true;
     int32 PendingX = 0;
     int32 PendingY = 0;
     bool bStopAfterCamera = false;
