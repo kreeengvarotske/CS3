@@ -156,11 +156,36 @@ ARangeNetState::ARangeNetState()
     AddSurface(TEXT("Front"), FVector(3200, 0, 200), FVector(0.2, 18, 4));
     AddSurface(TEXT("LeftWall"), FVector(1000, -900, 200), FVector(44, 0.2, 4));
     AddSurface(TEXT("RightWall"), FVector(1000, 900, 200), FVector(44, 0.2, 4));
+    auto* SiteMark = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SiteA"));
+    SiteMark->SetupAttachment(GetRootComponent());
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Disk(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+    SiteMark->SetStaticMesh(Disk.Object);
+    SiteMark->SetRelativeLocation(FRangeBomb::Site() + FVector(0, 0, 1));
+    SiteMark->SetRelativeScale3D(FVector(4.2, 4.2, 0.02));
+    SiteMark->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ObjectiveMarker = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ObjectiveMarker"));
+    ObjectiveMarker->SetupAttachment(GetRootComponent());
+    ObjectiveMarker->SetStaticMesh(Cube.Object);
+    ObjectiveMarker->SetRelativeScale3D(FVector(0.33, 0.26, 0.13));
+    ObjectiveMarker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ObjectiveMarker->SetVisibility(false);
     auto* Sun = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("ArenaLight"));
     Sun->SetupAttachment(GetRootComponent());
     Sun->SetRelativeRotation(FRotator(-50, -30, 0));
     Sun->SetIntensity(4);
     Sun->SetCastShadows(false);
+}
+
+void ARangeNetState::OnRep_Round()
+{
+    RefreshObjective();
+}
+
+void ARangeNetState::RefreshObjective()
+{
+    const bool bActive = Round.Phase == ERangeRoundPhase::Live && Round.Bomb.IsPlanted();
+    ObjectiveMarker->SetVisibility(bActive);
+    if (bActive) ObjectiveMarker->SetWorldLocation(Round.Bomb.Position);
 }
 
 void ARangeNetState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -179,7 +204,7 @@ void ARangeNetHUD::DrawHUD()
     DrawText(FString::Printf(TEXT("HP %d    AP %d    %s"), PlayerPawn->Health, PlayerPawn->Armor,
         PC->bReloading ? TEXT("RELOADING") : *FString::Printf(TEXT("AMMO %d"), PC->Ammo)),
         FLinearColor::White, 40, 35, GEngine->GetMediumFont());
-    DrawText(FString::Printf(TEXT("SERVER SHOTS %d    E RELOAD"), PC->ServerShots),
+    DrawText(FString::Printf(TEXT("SERVER SHOTS %d    R RELOAD"), PC->ServerShots),
         FLinearColor::White, 40, 60, GEngine->GetMediumFont());
     const float X = Canvas->SizeX * 0.5f;
     const float Y = Canvas->SizeY * 0.5f;
@@ -188,16 +213,21 @@ void ARangeNetHUD::DrawHUD()
         const auto& Round = State->Round;
         if (Round.Phase != ERangeRoundPhase::Sandbox)
         {
-            const int32 Seconds = FMath::CeilToInt32(FMath::Max(0., Round.Deadline - State->GetServerWorldTimeSeconds()));
+            const double Now = State->GetServerWorldTimeSeconds();
+            const double Deadline = Round.Phase == ERangeRoundPhase::Live ? Round.CombatDeadline() : Round.Deadline;
+            const int32 Seconds = FMath::CeilToInt32(FMath::Max(0., Deadline - Now));
             FString Status;
             switch (Round.Phase)
             {
                 case ERangeRoundPhase::Waiting: Status = TEXT("WAITING FOR TWO PLAYERS"); break;
                 case ERangeRoundPhase::Freeze: Status = FString::Printf(TEXT("ROUND %d STARTS IN %d"), Round.Number, Seconds); break;
-                case ERangeRoundPhase::Live: Status = FString::Printf(TEXT("ROUND %d     %02d:%02d"), Round.Number, Seconds / 60, Seconds % 60); break;
+                case ERangeRoundPhase::Live:
+                    Status = Round.Bomb.IsPlanted() ? FString::Printf(TEXT("SITE A    C4    %02d:%02d"), Seconds / 60, Seconds % 60) :
+                        FString::Printf(TEXT("ROUND %d     %02d:%02d"), Round.Number, Seconds / 60, Seconds % 60);
+                    break;
                 case ERangeRoundPhase::Result:
                     Status = FString::Printf(TEXT("%s  /  %s  /  NEXT %d"), Round.Winner == PlayerPawn->Slot ? TEXT("WIN") : TEXT("LOSS"),
-                        Round.bTimedOut ? TEXT("TIME") : TEXT("ELIMINATION"), Seconds);
+                        *FString(RangeReasonName(Round.Reason)).ToUpper(), Seconds);
                     break;
                 default: break;
             }
@@ -206,6 +236,19 @@ void ARangeNetHUD::DrawHUD()
             DrawText(FString::Printf(TEXT("ATTACK %d   /   DEFENSE %d     %s"), Round.AttackWins, Round.DefenseWins,
                 PlayerPawn->Slot == 0 ? TEXT("ATTACK") : TEXT("DEFENSE")),
                 FLinearColor(0.12, 1, 0.72), X - 142, 60, GEngine->GetMediumFont());
+            if (Round.Phase == ERangeRoundPhase::Live)
+            {
+                FString Hint;
+                if (Round.Bomb.ActionSlot == PlayerPawn->Slot)
+                    Hint = FString::Printf(TEXT("%s   %.1f s"), Round.Bomb.IsPlanted() ? TEXT("DEFUSING") : TEXT("PLANTING"),
+                        FMath::Max(0., Round.Bomb.ActionEnds - Now));
+                else if (Round.Bomb.IsPlanted())
+                    Hint = PlayerPawn->Slot == 1 ? TEXT("SITE A   HOLD E TO DEFUSE") : TEXT("DEFEND SITE A");
+                else
+                    Hint = PlayerPawn->Slot == 0 ? TEXT("SITE A   HOLD E TO PLANT") : TEXT("PROTECT SITE A");
+                DrawRect(FLinearColor(0.02, 0.03, 0.05, 0.9), X - 158, 95, 316, 31);
+                DrawText(Hint, FLinearColor::White, X - 142, 102, GEngine->GetMediumFont());
+            }
         }
     }
     DrawRect(FLinearColor(0.12, 1, 0.72), X - 7, Y - 1, 14, 2);
@@ -224,7 +267,9 @@ ARangeNetMode::ARangeNetMode()
 void ARangeNetMode::BeginPlay()
 {
     Super::BeginPlay();
-    bFastRoundCheck = FParse::Param(FCommandLine::Get(), TEXT("NetRoundsCheck"));
+    bFastRoundCheck = FParse::Param(FCommandLine::Get(), TEXT("NetRoundsCheck")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("NetBombCheck"));
+    GetGameState<ARangeNetState>()->Round.bDefuseKit = !FParse::Param(FCommandLine::Get(), TEXT("NetNoKit"));
     if (FParse::Param(FCommandLine::Get(), TEXT("NetSandbox")))
         GetGameState<ARangeNetState>()->Round.Phase = ERangeRoundPhase::Sandbox;
 }
@@ -247,7 +292,9 @@ void ARangeNetMode::Tick(float DeltaSeconds)
         Round.Deadline = 0;
         Round.Winner = INDEX_NONE;
         Round.AttackWins = Round.DefenseWins = 0;
-        Round.bTimedOut = false;
+        Round.Reason = ERangeRoundReason::None;
+        Round.Bomb = {};
+        State->RefreshObjective();
         for (auto* Player : Players) if (Player) Player->ResetForRound();
         State->ForceNetUpdate();
         return;
@@ -258,7 +305,9 @@ void ARangeNetMode::Tick(float DeltaSeconds)
         ++Round.Number;
         Round.Phase = ERangeRoundPhase::Freeze;
         Round.Winner = INDEX_NONE;
-        Round.bTimedOut = false;
+        Round.Reason = ERangeRoundReason::None;
+        Round.Bomb = {};
+        State->RefreshObjective();
         Round.Deadline = Now + (bFastRoundCheck ? 2.0 : 15.0);
         for (auto* Player : Players) Player->ResetForRound();
         State->ForceNetUpdate();
@@ -267,38 +316,43 @@ void ARangeNetMode::Tick(float DeltaSeconds)
     else if (Round.Phase == ERangeRoundPhase::Freeze && Now >= Round.Deadline)
     {
         Round.Phase = ERangeRoundPhase::Live;
-        Round.Deadline = Now + (bFastRoundCheck ? 6.0 : 60.0);
+        const bool bShortMatchClock = FParse::Param(FCommandLine::Get(), TEXT("NetRoundsCheck"));
+        Round.Deadline = Now + (bShortMatchClock ? 6.0 : 1.92 * 60);
         for (auto* Player : Players) Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         State->ForceNetUpdate();
         UE_LOG(LogTemp, Display, TEXT("Net round live round=%d"), Round.Number);
     }
-    else if (Round.Phase == ERangeRoundPhase::Live && Now >= Round.Deadline)
+    else if (Round.Phase == ERangeRoundPhase::Live)
     {
-        FinishRound(1, true);
+        UpdateObjective(Players, Now);
     }
 }
 
 void ARangeNetMode::ReportElimination(int32 WinningSlot)
 {
-    FinishRound(WinningSlot, false);
+    const auto* State = GetGameState<ARangeNetState>();
+    if (WinningSlot == 1 && State && State->Round.Bomb.IsPlanted()) return;
+    FinishRound(WinningSlot, ERangeRoundReason::Elimination);
 }
 
-void ARangeNetMode::FinishRound(int32 WinningSlot, bool bTimedOut)
+void ARangeNetMode::FinishRound(int32 WinningSlot, ERangeRoundReason Reason)
 {
     auto* State = GetGameState<ARangeNetState>();
     if (!State || State->Round.Phase != ERangeRoundPhase::Live) return;
     auto& Round = State->Round;
     Round.Phase = ERangeRoundPhase::Result;
     Round.Winner = WinningSlot;
-    Round.bTimedOut = bTimedOut;
+    Round.Reason = Reason;
+    Round.Bomb.CancelAction();
     Round.Deadline = State->GetServerWorldTimeSeconds() + (bFastRoundCheck ? 1.5 : 5.0);
     if (WinningSlot == 0) ++Round.AttackWins;
     else ++Round.DefenseWins;
     for (TActorIterator<ARangeNetPawn> It(GetWorld()); It; ++It)
         It->GetCharacterMovement()->DisableMovement();
+    State->RefreshObjective();
     State->ForceNetUpdate();
     UE_LOG(LogTemp, Display, TEXT("Net round result round=%d winner=%d reason=%s score=%d:%d"),
-        Round.Number, WinningSlot, bTimedOut ? TEXT("time") : TEXT("elimination"), Round.AttackWins, Round.DefenseWins);
+        Round.Number, WinningSlot, RangeReasonName(Reason), Round.AttackWins, Round.DefenseWins);
 }
 
 void ARangeNetMode::RestartPlayer(AController* NewPlayer)
@@ -331,6 +385,7 @@ void ARangeNetController::BeginPlay()
         SetInputMode(FInputModeGameOnly());
         bNetworkCheck = FParse::Param(FCommandLine::Get(), TEXT("NetRangeCheck"));
         bRoundCheck = FParse::Param(FCommandLine::Get(), TEXT("NetRoundsCheck"));
+        bBombCheck = FParse::Param(FCommandLine::Get(), TEXT("NetBombCheck"));
         bMovingCheck = bNetworkCheck && FParse::Param(FCommandLine::Get(), TEXT("NetMovingCheck"));
     }
 }
@@ -348,6 +403,11 @@ void ARangeNetController::PlayerTick(float DeltaSeconds)
     Super::PlayerTick(DeltaSeconds);
     auto* PlayerPawn = Cast<ARangeNetPawn>(GetPawn());
     if (!IsLocalController() || !PlayerPawn) return;
+    if (bBombCheck)
+    {
+        RunBombCheck(*PlayerPawn);
+        return;
+    }
     if (bRoundCheck)
     {
         RunRoundCheck(*PlayerPawn);
@@ -393,7 +453,13 @@ void ARangeNetController::PlayerTick(float DeltaSeconds)
         SendTrigger(true);
         SendTrigger(false);
     }
-    if (WasInputKeyJustPressed(EKeys::E)) ServerReload(State->Round.Number);
+    if (WasInputKeyJustPressed(EKeys::R)) ServerReload(State->Round.Number);
+    const bool bUse = IsInputKeyDown(EKeys::E);
+    if (bUse != bLastLocalObjective)
+    {
+        bLastLocalObjective = bUse;
+        ServerObjective(bUse, State->Round.Number);
+    }
 }
 
 void ARangeNetController::ResetRoundWeapon()
@@ -403,6 +469,7 @@ void ARangeNetController::ResetRoundWeapon()
     ServerShots = 0;
     bReloading = false;
     bTriggerHeld = bTriggerPressed = bReloadRequested = false;
+    bObjectiveHeld = false;
     PressViewTime = -1;
     ForceNetUpdate();
 }
@@ -414,6 +481,12 @@ void ARangeNetController::FlushPressedKeys()
     {
         bLastLocalTrigger = false;
         SendTrigger(false);
+    }
+    if (IsLocalController() && bLastLocalObjective)
+    {
+        bLastLocalObjective = false;
+        if (const auto* State = GetWorld()->GetGameState<ARangeNetState>())
+            ServerObjective(false, State->Round.Number);
     }
 }
 
@@ -453,6 +526,15 @@ void ARangeNetController::ServerReload_Implementation(int32 RoundNumber)
         bReloadRequested = true;
 }
 
+void ARangeNetController::ServerObjective_Implementation(bool bHeld, int32 RoundNumber)
+{
+    const auto* State = GetWorld()->GetGameState<ARangeNetState>();
+    const auto* PlayerPawn = Cast<ARangeNetPawn>(GetPawn());
+    if (State && PlayerPawn && PlayerPawn->Health > 0 &&
+        State->Round.Phase == ERangeRoundPhase::Live && RoundNumber == State->Round.Number)
+        bObjectiveHeld = bHeld;
+}
+
 void ARangeNetController::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
@@ -460,9 +542,10 @@ void ARangeNetController::Tick(float DeltaSeconds)
     const auto* State = GetWorld()->GetGameState<ARangeNetState>();
     auto* PlayerPawn = Cast<ARangeNetPawn>(GetPawn());
     if (!State || !State->Round.AllowsCombat() || !PlayerPawn || PlayerPawn->Health <= 0 ||
-        (State->Round.Phase == ERangeRoundPhase::Live && State->GetServerWorldTimeSeconds() >= State->Round.Deadline))
+        (State->Round.Phase == ERangeRoundPhase::Live && State->GetServerWorldTimeSeconds() >= State->Round.CombatDeadline()))
     {
         bTriggerHeld = bTriggerPressed = bReloadRequested = false;
+        bObjectiveHeld = false;
         return;
     }
     if (!bMovementReported && PlayerPawn->Slot != INDEX_NONE &&
@@ -480,7 +563,9 @@ void ARangeNetController::Tick(float DeltaSeconds)
     }
     Weapon.Recover(DeltaSeconds, PlayerPawn->bIsCrouched);
     bool bUnusedBurst = false;
-    if (Weapon.TickTrigger(GetWorld()->GetTimeSeconds(), bTriggerPressed, bTriggerHeld, bReloadRequested, bUnusedBurst))
+    const bool bUsingObjective = bObjectiveHeld || State->Round.Bomb.ActionSlot == PlayerPawn->Slot;
+    if (Weapon.TickTrigger(GetWorld()->GetTimeSeconds(), bTriggerPressed && !bUsingObjective,
+        bTriggerHeld && !bUsingObjective, bReloadRequested && !bUsingObjective, bUnusedBurst))
         FireOnServer(*PlayerPawn);
     Ammo = Weapon.GetMagazine().Rounds;
     bReloading = Weapon.GetMagazine().IsReloading();
@@ -695,7 +780,8 @@ void ARangeNetController::RunRoundCheck(ARangeNetPawn& PlayerPawn)
         const int32 ExpectedWinner = Round.Number == 1 ? 0 : 1;
         const int32 WinnerHP = PlayerPawn.Slot == ExpectedWinner ? PlayerPawn.Health : Other->Health;
         const int32 LoserHP = PlayerPawn.Slot == ExpectedWinner ? Other->Health : PlayerPawn.Health;
-        if (Round.Winner == ExpectedWinner && Round.bTimedOut == bTimeoutRound && WinnerHP == 100 &&
+        const auto ExpectedReason = bTimeoutRound ? ERangeRoundReason::Time : ERangeRoundReason::Elimination;
+        if (Round.Winner == ExpectedWinner && Round.Reason == ExpectedReason && WinnerHP == 100 &&
             LoserHP == (bTimeoutRound ? 100 : 0) && (!bTimeoutRound || ServerShots == 0))
         {
             LastCheckedResult = Round.Number;

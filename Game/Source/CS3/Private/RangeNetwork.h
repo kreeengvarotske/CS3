@@ -8,6 +8,7 @@
 #include "RangeMovement.h"
 #include "RangeWeapon.h"
 #include "RangeRewind.h"
+#include "RangeObjective.h"
 #include "RangeNetwork.generated.h"
 
 UENUM()
@@ -31,9 +32,14 @@ struct FRangeRoundState
     UPROPERTY()
     int32 DefenseWins = 0;
     UPROPERTY()
-    bool bTimedOut = false;
+    ERangeRoundReason Reason = ERangeRoundReason::None;
+    UPROPERTY()
+    FRangeBomb Bomb;
+    UPROPERTY()
+    bool bDefuseKit = true;
 
     bool AllowsCombat() const { return Phase == ERangeRoundPhase::Live || Phase == ERangeRoundPhase::Sandbox; }
+    double CombatDeadline() const { return Bomb.IsPlanted() ? Bomb.FuseEnds : Deadline; }
 };
 
 UCLASS()
@@ -75,8 +81,15 @@ public:
     ARangeNetState();
     void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-    UPROPERTY(Replicated)
+    UPROPERTY(ReplicatedUsing=OnRep_Round)
     FRangeRoundState Round;
+    void RefreshObjective();
+
+private:
+    UFUNCTION()
+    void OnRep_Round();
+    UPROPERTY()
+    TObjectPtr<class UStaticMeshComponent> ObjectiveMarker;
 };
 
 UCLASS()
@@ -105,16 +118,20 @@ public:
     UPROPERTY(Replicated)
     bool bReloading = false;
     void ResetRoundWeapon();
+    bool HoldsObjectiveUse() const { return bObjectiveHeld; }
 
 private:
     UFUNCTION(Server, Reliable)
     void ServerTrigger(bool bHeld, FRotator Aim, double ViewTime, int32 RoundNumber);
     UFUNCTION(Server, Reliable)
     void ServerReload(int32 RoundNumber);
+    UFUNCTION(Server, Reliable)
+    void ServerObjective(bool bHeld, int32 RoundNumber);
 
     void FireOnServer(ARangeNetPawn& Shooter);
     void RunNetworkCheck(ARangeNetPawn& Pawn);
     void RunRoundCheck(ARangeNetPawn& PlayerPawn);
+    void RunBombCheck(ARangeNetPawn& PlayerPawn);
     void SendTrigger(bool bHeld);
 
     FRangeWeapon Weapon;
@@ -129,6 +146,11 @@ private:
     bool bCheckReported = false;
     bool bMovingCheck = false;
     bool bRoundCheck = false;
+    bool bBombCheck = false;
+    bool bObjectiveHeld = false;
+    bool bLastLocalObjective = false;
+    bool bObjectiveSent = false;
+    double ObjectiveCheckStarted = 0;
     bool bCheckFiring = false;
     int32 LastCheckedReset = 0;
     int32 LastCheckedResult = 0;
@@ -150,6 +172,7 @@ public:
     void ReportElimination(int32 WinningSlot);
 
 private:
-    void FinishRound(int32 WinningSlot, bool bTimedOut);
+    void FinishRound(int32 WinningSlot, ERangeRoundReason Reason);
+    void UpdateObjective(ARangeNetPawn* const* Players, double Now);
     bool bFastRoundCheck = false;
 };

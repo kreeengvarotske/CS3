@@ -5,12 +5,17 @@ param(
     [int] $Port = 17777,
     [switch] $Emulated,
     [switch] $MovingCheck,
-    [switch] $Rounds
+    [switch] $Rounds,
+    [switch] $Bomb,
+    [switch] $NoKit
 )
 
 $ErrorActionPreference = 'Stop'
 if ($MovingCheck -and !$Emulated) { throw 'Use -Emulated with -MovingCheck.' }
-if ($Rounds -and $MovingCheck) { throw 'Run -Rounds and -MovingCheck separately.' }
+if (($Rounds -and ($MovingCheck -or $Bomb)) -or ($Bomb -and $MovingCheck)) {
+    throw 'Select only one scenario using -Rounds, -MovingCheck, or -Bomb.'
+}
+if ($NoKit -and !$Bomb) { throw 'Use -NoKit with -Bomb.' }
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
 $build = Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat'
@@ -48,10 +53,11 @@ function Wait-RangeNetworkLog($Log, $Pattern, $Process) {
 }
 
 try {
-    $serverMode = if ($Rounds) { '-NetRoundsCheck' } else { '-NetSandbox' }
-    $clientMode = if ($Rounds) { '-NetRoundsCheck' } else { '-NetRangeCheck' }
+    $serverMode = if ($Bomb) { '-NetBombCheck' } elseif ($Rounds) { '-NetRoundsCheck' } else { '-NetSandbox' }
+    $clientMode = if ($Bomb) { '-NetBombCheck' } elseif ($Rounds) { '-NetRoundsCheck' } else { '-NetRangeCheck' }
+    $kitOption = if ($NoKit) { @('-NetNoKit') } else { @() }
     $serverLog = Start-RangeNetworkPeer 'server' '/Engine/Maps/Entry?game=/Script/CS3.RangeNetMode' @(
-        '-server', "-port=$Port", '-MULTIHOME=127.0.0.1', '-NetRewindCheck', $serverMode)
+        @('-server', "-port=$Port", '-MULTIHOME=127.0.0.1', '-NetRewindCheck', $serverMode) + $kitOption)
     Wait-RangeNetworkLog $serverLog "listening on port $Port\b" $processes[0]
     $profileA = @('-game', $clientMode)
     $profileB = @('-game', $clientMode)
@@ -66,6 +72,21 @@ try {
     $clientA = Start-RangeNetworkPeer 'client-a' "127.0.0.1:$Port" $profileA
     Wait-RangeNetworkLog $serverLog 'Net range joined slot=0' $processes[0]
     $clientB = Start-RangeNetworkPeer 'client-b' "127.0.0.1:$Port" $profileB
+    if ($Bomb) {
+        Wait-RangeNetworkLog $clientA 'Net bomb client PASS slot=0 score=1:1 reset=1' $processes[1]
+        Wait-RangeNetworkLog $clientB 'Net bomb client PASS slot=1 score=1:1 reset=1' $processes[2]
+        $defuseSeconds = if ($NoKit) { 10 } else { 5 }
+        foreach ($pattern in @('Net bomb action round=1 slot=0 duration=3', 'Net bomb planted round=1 fuse=40',
+            'Net round result round=1 winner=0 reason=detonation score=1:0', 'Net bomb planted round=2 fuse=40',
+            "Net bomb action round=2 slot=1 duration=$defuseSeconds", 'Net bomb cancelled round=2 slot=1',
+            'Net round result round=2 winner=1 reason=defusal score=1:1')) {
+            Wait-RangeNetworkLog $serverLog $pattern $processes[0]
+        }
+        Get-ChildItem -LiteralPath $logs -Filter '*.log' | Select-String 'Net bomb |Net round result' |
+            ForEach-Object { $_.Line }
+        Write-Host "Network bomb PASS. Logs at $logs"
+        return
+    }
     if ($Rounds) {
         Wait-RangeNetworkLog $clientA 'Net rounds client PASS slot=0 score=1:2' $processes[1]
         Wait-RangeNetworkLog $clientB 'Net rounds client PASS slot=1 score=1:2' $processes[2]
