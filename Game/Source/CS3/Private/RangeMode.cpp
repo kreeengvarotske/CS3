@@ -116,9 +116,11 @@ ARangeMode::ARangeMode()
     static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeAsset(TEXT("/Engine/BasicShapes/Cube.Cube"));
     static ConstructorHelpers::FObjectFinder<UStaticMesh> BallAsset(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
     static ConstructorHelpers::FObjectFinder<UMaterial> MaterialAsset(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+    static ConstructorHelpers::FObjectFinder<UMaterial> FlatAsset(TEXT("/Game/Rendering/M_RangeFlat.M_RangeFlat"));
     Cube = CubeAsset.Object;
     Ball = BallAsset.Object;
     Base = MaterialAsset.Object;
+    FlatMaterial = FlatAsset.Object;
     DefaultPawnClass = ARangeCharacter::StaticClass();
     PlayerControllerClass = ARangeController::StaticClass();
     HUDClass = ARangeHUD::StaticClass();
@@ -140,6 +142,14 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
     }
 
     const bool bBatchArchitecture = FParse::Param(FCommandLine::Get(), TEXT("RangeInstancedMeshes"));
+    const bool bFlat = FParse::Param(FCommandLine::Get(), TEXT("RangeFlatRender"));
+    if (bFlat && !FlatMaterial)
+    {
+        Error = TEXT("Range requires M_RangeFlat for flat rendering");
+        return;
+    }
+    UMaterial* SurfaceMaterial = bFlat ? FlatMaterial.Get() : Base.Get();
+    UE_LOG(LogTemp, Display, TEXT("Range renderer lighting=%s"), bFlat ? TEXT("flat") : TEXT("standard"));
     AActor* Architecture = bBatchArchitecture ? World->SpawnActor<AActor>() : nullptr;
     TMap<FColor, UInstancedStaticMeshComponent*> Batches;
     int32 ArchitectureParts = 0;
@@ -161,7 +171,7 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
                     Batch->SetMobility(EComponentMobility::Static);
                     Batch->SetStaticMesh(Cube);
                     Batch->SetCollisionProfileName(TEXT("BlockAll"));
-                    if (auto* Material = Batch->CreateDynamicMaterialInstance(0, Base))
+                    if (auto* Material = Batch->CreateDynamicMaterialInstance(0, SurfaceMaterial))
                         Material->SetVectorParameterValue(TEXT("Color"), FLinearColor::FromSRGBColor(Color));
                 }
                 Batch->AddInstance(FTransform(FQuat::Identity, Position, Size / 100.0));
@@ -174,7 +184,7 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
         Mesh->SetStaticMesh(Zone == TEXT("Head") ? Ball : Cube);
         Mesh->SetWorldScale3D(Size / 100.0);
         Mesh->SetCollisionProfileName(TEXT("BlockAll"));
-        if (UMaterialInstanceDynamic* Material = Mesh->CreateDynamicMaterialInstance(0, Base))
+        if (UMaterialInstanceDynamic* Material = Mesh->CreateDynamicMaterialInstance(0, SurfaceMaterial))
         {
             Material->SetVectorParameterValue(TEXT("Color"), FLinearColor::FromSRGBColor(Color));
         }
@@ -242,6 +252,7 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
             Batch.Value->RegisterComponent();
     UE_LOG(LogTemp, Display, TEXT("Range architecture parts=%d components=%d"),
         ArchitectureParts, Architecture ? Batches.Num() : ArchitectureParts);
+    if (bFlat) return;
 
     auto Light = [&](FRotator Angle, float Intensity)
     {

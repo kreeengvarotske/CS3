@@ -56,6 +56,8 @@ private:
     TObjectPtr<class UStaticMesh> Ball;
     UPROPERTY()
     TObjectPtr<class UMaterial> Base;
+    UPROPERTY()
+    TObjectPtr<class UMaterial> FlatMaterial;
 };
 
 UCLASS()

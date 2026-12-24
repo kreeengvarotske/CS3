@@ -4,6 +4,7 @@ param(
     [switch] $Check,
     [switch] $Benchmark,
     [switch] $InstancedMeshes,
+    [switch] $FlatRender,
     [switch] $LowEffects,
     [switch] $ClickProbe,
     [switch] $AutoRecord,
@@ -40,6 +41,7 @@ if ($LowEffects) {
 $options = @($project, '-game', '-dx11', '-culture=en', '-NoLiveCoding', '-windowed',
     '-ResX=1280', '-ResY=720', '-nosplash', '-nop4', "-ExecCmds=$commands")
 if ($InstancedMeshes) { $options += '-RangeInstancedMeshes' }
+if ($FlatRender) { $options += '-RangeFlatRender' }
 if (!$Check -and !$Benchmark) {
     if ($ClickProbe) { $options += '-ClickProbe' }
     if ($AutoRecord) { $options += '-RangeAutoRecord' }
@@ -55,6 +57,10 @@ $options += @($mode, '-unattended', '-RenderOffscreen', '-nosound', "-abslog=$lo
 & $editor @options
 if ($LASTEXITCODE -ne 0) { throw "Unreal failed ($LASTEXITCODE). See $log" }
 $lines = Get-Content -LiteralPath $log
+$expectedLighting = if ($FlatRender) { 'flat' } else { 'standard' }
+if (!($lines -match "Range renderer lighting=$expectedLighting$")) {
+    throw "Expected range renderer lighting=$expectedLighting. See $log"
+}
 if ($Benchmark) {
     $capture = $lines | Select-String 'Capture SAVED: (\d+) samples (.+)$' | Select-Object -Last 1
     if (!$capture -or ($lines -match ': Error:')) { throw "Benchmark failed. See $log" }
@@ -63,7 +69,7 @@ if ($Benchmark) {
     if ($stats.Frames -ne [int]$capture.Matches[0].Groups[1].Value -or $stats.Seconds -lt 11.99) {
         throw "Incomplete benchmark. See $path"
     }
-    Write-Host "LowEffects=$LowEffects InstancedMeshes=$InstancedMeshes ScreenPercentage=$BenchmarkScreenPercentage MaxFPS=$MaxFPS Measurements=$path"
+    Write-Host "LowEffects=$LowEffects FlatRender=$FlatRender InstancedMeshes=$InstancedMeshes ScreenPercentage=$BenchmarkScreenPercentage MaxFPS=$MaxFPS Measurements=$path"
     $stageTimes = $lines | Select-String 'Range stage times (.+)$' | Select-Object -Last 1
     if ($stageTimes) { Write-Host $stageTimes.Matches[0].Groups[1].Value }
     $stats

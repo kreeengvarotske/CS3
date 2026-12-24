@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerInput.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
@@ -20,6 +21,12 @@ namespace
     }
 
     constexpr double MoveProofDistance = 120.0;
+
+    void SetRangeColor(UStaticMeshComponent& Mesh, UMaterialInterface* Material, FColor Color)
+    {
+        if (auto* Instance = Mesh.CreateDynamicMaterialInstance(0, Material))
+            Instance->SetVectorParameterValue(TEXT("Color"), FLinearColor::FromSRGBColor(Color));
+    }
 }
 
 ARangeNetPawn::ARangeNetPawn(const FObjectInitializer& Init) : Super(Init)
@@ -29,10 +36,19 @@ ARangeNetPawn::ARangeNetPawn(const FObjectInitializer& Init) : Super(Init)
     Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PracticeBody"));
     Body->SetupAttachment(GetCapsuleComponent());
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> FlatAsset(TEXT("/Game/Rendering/M_RangeFlat.M_RangeFlat"));
+    FlatMaterial = FlatAsset.Object;
     Body->SetStaticMesh(Cube.Object);
     Body->SetRelativeScale3D(FVector(0.55, 0.55, 1.7));
     Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Body->SetOwnerNoSee(true);
+}
+
+void ARangeNetPawn::BeginPlay()
+{
+    Super::BeginPlay();
+    if (!IsRunningDedicatedServer() && FlatMaterial && FParse::Param(FCommandLine::Get(), TEXT("RangeFlatRender")))
+        SetRangeColor(*Body, FlatMaterial, FColor(247, 126, 48));
 }
 
 void ARangeNetPawn::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -142,6 +158,8 @@ ARangeNetState::ARangeNetState()
 {
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Arena")));
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> FlatAsset(TEXT("/Game/Rendering/M_RangeFlat.M_RangeFlat"));
+    FlatMaterial = FlatAsset.Object;
     auto AddSurface = [&](const TCHAR* Name, FVector Location, FVector Scale)
     {
         auto* Surface = CreateDefaultSubobject<UStaticMeshComponent>(FName(Name));
@@ -173,11 +191,28 @@ ARangeNetState::ARangeNetState()
     ObjectiveMarker->SetRelativeScale3D(FVector(0.33, 0.26, 0.13));
     ObjectiveMarker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ObjectiveMarker->SetVisibility(false);
-    auto* Sun = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("ArenaLight"));
-    Sun->SetupAttachment(GetRootComponent());
-    Sun->SetRelativeRotation(FRotator(-50, -30, 0));
-    Sun->SetIntensity(4);
-    Sun->SetCastShadows(false);
+    ArenaLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("ArenaLight"));
+    ArenaLight->SetupAttachment(GetRootComponent());
+    ArenaLight->SetRelativeRotation(FRotator(-50, -30, 0));
+    ArenaLight->SetIntensity(4);
+    ArenaLight->SetCastShadows(false);
+}
+
+void ARangeNetState::BeginPlay()
+{
+    Super::BeginPlay();
+    if (IsRunningDedicatedServer() || !FlatMaterial || !FParse::Param(FCommandLine::Get(), TEXT("RangeFlatRender"))) return;
+    ArenaLight->SetVisibility(false);
+    for (auto* Surface : TInlineComponentArray<UStaticMeshComponent*>(this))
+    {
+        const FName Name = Surface->GetFName();
+        FColor Color(158, 177, 190);
+        if (Name == TEXT("SiteA") || Surface == ObjectiveMarker) Color = FColor(232, 183, 77);
+        else if (Name == TEXT("Floor")) Color = FColor(103, 119, 131);
+        else if (Surface->GetName().EndsWith(TEXT("Cover"))) Color = FColor(75, 96, 114);
+        SetRangeColor(*Surface, FlatMaterial, Color);
+    }
+    UE_LOG(LogTemp, Display, TEXT("Net renderer lighting=flat"));
 }
 
 bool ARangeNetState::CheckArenaCover() const

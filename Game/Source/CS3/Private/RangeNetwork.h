@@ -48,6 +48,7 @@ class ARangeNetPawn : public ARangeCharacter
     GENERATED_BODY()
 public:
     explicit ARangeNetPawn(const FObjectInitializer& Init);
+    void BeginPlay() override;
     void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void Tick(float DeltaSeconds) override;
     bool SamplePose(double Time, FRangePose& Result) const;
@@ -71,6 +72,8 @@ private:
     TArray<FRangePose> PoseHistory;
     UPROPERTY()
     TObjectPtr<class UStaticMeshComponent> Body;
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> FlatMaterial;
 };
 
 UCLASS()
@@ -79,6 +82,7 @@ class ARangeNetState : public AGameStateBase
     GENERATED_BODY()
 public:
     ARangeNetState();
+    void BeginPlay() override;
     void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
     UPROPERTY(ReplicatedUsing=OnRep_Round)
@@ -91,6 +95,10 @@ private:
     void OnRep_Round();
     UPROPERTY()
     TObjectPtr<class UStaticMeshComponent> ObjectiveMarker;
+    UPROPERTY()
+    TObjectPtr<class UDirectionalLightComponent> ArenaLight;
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> FlatMaterial;
 };
 
 UCLASS()

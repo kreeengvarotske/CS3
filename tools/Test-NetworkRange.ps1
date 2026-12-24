@@ -9,7 +9,8 @@ param(
     [switch] $Bomb,
     [switch] $NoKit,
     [string] $ClientExecutable,
-    [switch] $ClientBenchmark
+    [switch] $ClientBenchmark,
+    [switch] $FlatRender
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,7 @@ if (($Rounds -and ($MovingCheck -or $Bomb)) -or ($Bomb -and $MovingCheck)) {
 }
 if ($NoKit -and !$Bomb) { throw 'Use -NoKit with -Bomb.' }
 if ($ClientBenchmark -and !$Rounds) { throw 'Use -Rounds with -ClientBenchmark.' }
+if ($FlatRender -and !$ClientBenchmark) { throw 'Use -ClientBenchmark with -FlatRender.' }
 if ($ClientExecutable) { $ClientExecutable = (Resolve-Path -LiteralPath $ClientExecutable).Path }
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
@@ -48,6 +50,7 @@ function Start-RangeNetworkPeer($Name, $MapOrAddress, $Extra) {
     if ($ClientBenchmark -and $Name -eq 'client-a') {
         $graphics = @('-RenderOffscreen', '-dx11', '-windowed', '-ResX=1280', '-ResY=720', '-NetClientBenchmark',
             '-ExecCmds="t.MaxFPS 0,r.VSync 0,r.AmbientOcclusionLevels 0,r.SSR.Quality 0,r.DepthOfFieldQuality 0,r.LensFlareQuality 0"')
+        if ($FlatRender) { $graphics += '-RangeFlatRender' }
     }
     $arguments = $projectArgument + @($MapOrAddress, ('-abslog="{0}"' -f $peerLog),
         "-ModelContextProtocolPort=$diagnosticPort") + $Extra + $common + $graphics
@@ -109,6 +112,7 @@ try {
         Wait-RangeNetworkLog $clientB 'Net rounds client PASS slot=1 score=1:2' $processes[2]
         if ($ClientBenchmark) {
             Wait-RangeNetworkLog $clientA 'Net client benchmark fps=' $processes[1]
+            if ($FlatRender) { Wait-RangeNetworkLog $clientA 'Net renderer lighting=flat' $processes[1] }
             (Select-String -LiteralPath $clientA -Pattern 'Net client benchmark fps=' | Select-Object -Last 1).Line
         }
         foreach ($result in @('round=1 winner=0 reason=elimination score=1:0',
