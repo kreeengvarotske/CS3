@@ -52,6 +52,21 @@ void ARangeHUD::DrawHUD()
         FLinearColor::White, 40, 58, Font);
     const TCHAR* Motion = PC->TargetSpeed == 0 ? TEXT("STATIC") : PC->TargetSpeed == 1 ? TEXT("SLOW") : TEXT("FAST");
     DrawText(FString::Printf(TEXT("T   %s       HEAD   %d"), Motion, PC->HeadHits), Amber, 40, 87, Font);
+    if (PC->BurstShots > 0)
+    {
+        DrawRect(Ink, 24, 122, 244, 50);
+        DrawText(FString::Printf(TEXT("BURST   %d / %d"), PC->BurstHits, PC->BurstShots),
+            FLinearColor::White, 40, 129, Font);
+        DrawText(PC->LastZone, PC->LastZone == TEXT("HEAD") ? Amber : FLinearColor::White, 190, 129, Font);
+        const FLinearColor Miss(0.32f, 0.38f, 0.43f);
+        for (int32 I = 0; I < PC->BurstShots; ++I)
+        {
+            const uint32 Bit = 1u << I;
+            const bool bHead = (PC->HeadMask & Bit) != 0;
+            const FLinearColor Color = bHead ? Amber : (PC->HitMask & Bit) ? Mint : Miss;
+            DrawRect(Color, 40 + I * 7, bHead ? 149 : 153, 5, bHead ? 12 : 8);
+        }
+    }
     const float StatsX = Canvas->SizeX - 260;
     DrawRect(Ink, StatsX - 16, 24, 252, 92);
     const FString Rate = PC->DisplayFPS > 0 ? FString::Printf(TEXT("%d FPS"), PC->DisplayFPS) : TEXT("-- FPS");

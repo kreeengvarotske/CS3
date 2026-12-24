@@ -129,6 +129,11 @@ bool URangeMovement::DoJump(bool bReplayingMoves, float DeltaTime)
 void URangeMovement::ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations)
 {
     const double LandingSpeed = FMath::Max(0.0, -Velocity.Z / RangeRifle::Unit);
+    if (Footstep && CharacterOwner->IsLocallyControlled() && LandingSpeed > RangeRifle::JumpImpulse * 0.5)
+    {
+        ++Landings;
+        UGameplayStatics::PlaySound2D(this, Footstep, 0.9f, 0.8f);
+    }
     StaminaPenalty = FMath::Min(RangeRifle::MaxStaminaPenalty, StaminaPenalty + RangeRifle::LandingCost * LandingSpeed);
     Super::ProcessLanded(Hit, RemainingTime, Iterations);
 }
@@ -137,7 +142,8 @@ void URangeMovement::OnMovementUpdated(float DeltaSeconds, const FVector& OldLoc
 {
     Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
     StaminaPenalty = FMath::Max(0.0, StaminaPenalty - RangeRifle::StaminaRecovery * DeltaSeconds);
-    if (!IsMovingOnGround() || IsCrouching() || bQuietWalk || bJustTeleported)
+    if (!IsMovingOnGround() || IsCrouching() || bQuietWalk || bJustTeleported ||
+        Velocity.Size2D() <= RangeRifle::WalkSpeed * RangeRifle::Unit)
     {
         StepDistance = 0;
         return;
@@ -150,11 +156,16 @@ void URangeMovement::OnMovementUpdated(float DeltaSeconds, const FVector& OldLoc
         StepDistance = 0;
         return;
     }
+    // The first foot plant comes sooner than a complete stride.
+    if (StepDistance == 0) StepDistance = StepSpacing * 0.65;
     StepDistance += Distance;
     if (StepDistance < StepSpacing) return;
-    StepDistance -= StepSpacing;
+    StepDistance = FMath::Max(UE_DOUBLE_SMALL_NUMBER, StepDistance - StepSpacing);
     if (Footstep && CharacterOwner->IsLocallyControlled())
-        UGameplayStatics::PlaySound2D(this, Footstep, 0.7f);
+    {
+        ++Steps;
+        UGameplayStatics::PlaySound2D(this, Footstep, 0.7f, Steps % 2 ? 1.0f : 0.95f);
+    }
 }
 
 void URangeMovement::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)

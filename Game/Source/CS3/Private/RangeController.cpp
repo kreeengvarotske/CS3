@@ -174,6 +174,7 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     const ACharacter* PlayerCharacter = GetCharacter();
     if (CheckFrame <= 200 || !PlayerCharacter) return;
     const FVector VelocityUnits = PlayerCharacter->GetVelocity() / RangeRifle::Unit;
+    const auto* Movement = CastChecked<URangeMovement>(PlayerCharacter->GetCharacterMovement());
     const double Lateral = VelocityUnits.Y;
     if (CheckFrame == 201) Key(EKeys::D, IE_Pressed);
     if (StrafeStage == 0 && Lateral >= RangeRifle::Speed - 0.1)
@@ -205,12 +206,16 @@ void ARangeController::InjectCheckInput(float DeltaTime)
     }
     else if (StrafeStage == 5)
     {
+        StepsBeforeWalk = Movement->GetStepCount();
+        WalkStartX = PlayerCharacter->GetActorLocation().X;
         Key(EKeys::LeftShift, IE_Pressed);
         Key(EKeys::W, IE_Pressed);
         StrafeStage = 6;
     }
-    else if (StrafeStage == 6 && VelocityUnits.X >= RangeRifle::WalkSpeed - 0.1)
+    else if (StrafeStage == 6 && PlayerCharacter->GetActorLocation().X - WalkStartX >= 220)
     {
+        bAimValid &= VelocityUnits.X >= RangeRifle::WalkSpeed - 0.1 &&
+            StepsBeforeWalk > 0 && StepsBeforeWalk == Movement->GetStepCount();
         bAimValid &= VelocityUnits.Size2D() <= RangeRifle::WalkSpeed + 0.1;
         Key(EKeys::LeftShift, IE_Released);
         Key(EKeys::W, IE_Released);
@@ -264,8 +269,22 @@ void ARangeController::InjectCheckInput(float DeltaTime)
         {
             bAimValid &= JumpCheckApex > 35 && JumpCheckApex < FirstJumpApex - 3;
             UE_LOG(LogTemp, Display, TEXT("Movement check jump height first=%.2f second=%.2f units"), FirstJumpApex, JumpCheckApex);
+            bAimValid &= Movement->GetLandingCount() == 2;
+            UE_LOG(LogTemp, Display, TEXT("Range sounds run=%d walk=%d landings=%d"), StepsBeforeWalk,
+                Movement->GetStepCount() - StepsBeforeWalk, Movement->GetLandingCount());
+            Key(EKeys::LeftMouseButton, IE_Pressed);
+            BurstTestStart = FPlatformTime::Seconds();
             StrafeStage = 13;
         }
+    }
+    else if (StrafeStage == 13 && BurstShots >= 4)
+    {
+        Key(EKeys::LeftMouseButton, IE_Released);
+        const double BurstSeconds = FPlatformTime::Seconds() - BurstTestStart;
+        bAimValid &= BurstSeconds >= 0.299 && BurstShots == 4 &&
+            Magazine.Rounds == FRangeMagazine::Capacity - BurstShots;
+        UE_LOG(LogTemp, Display, TEXT("Range burst shots=%d hits=%d"), BurstShots, BurstHits);
+        StrafeStage = 14;
     }
 }
 
@@ -342,6 +361,8 @@ void ARangeController::PlayerTick(float DeltaTime)
         bMoved = RangePawn->GetActorLocation().X > 1;
     if (bCheck && CheckFrame == 160)
     {
+        bAimValid &= BurstHits == 4 && BurstShots == 6 && HitMask == 27 && HeadMask == 25 &&
+            LastZone == TEXT("MISS");
         bAimValid &= Shots == 6 && Hits == 4 && HeadHits == 3 && ShotRows.Num() == 7 && Samples.Num() == 120
             && Status == TEXT("SAVED");
         UE_LOG(LogTemp, Display, TEXT("RangeCheck shots=%d hits=%d moved=%d"), Shots, Hits, bMoved);
@@ -353,12 +374,13 @@ void ARangeController::PlayerTick(float DeltaTime)
     }
     if (bCheck && CheckFrame == 200)
     {
+        bAimValid &= BurstShots == 0 && BurstHits == 0 && LastZone.IsEmpty();
         bAimValid &= bMoved && Shots == 0 && RangePawn
             && RangePawn->GetActorLocation().Size2D() < 1 && GetControlRotation().IsNearlyZero();
     }
-    if (bCheck && (StrafeStage == 13 || CheckFrame >= 3000))
+    if (bCheck && (StrafeStage == 14 || CheckFrame >= 8000))
     {
-        const bool bPassed = bAimValid && StrafeStage == 13 && Shots == 2;
+        const bool bPassed = bAimValid && StrafeStage == 14 && Shots == 6;
         UE_LOG(LogTemp, Display, TEXT("RangeCheck %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"));
         ConsoleCommand(TEXT("Quit"));
         return;
@@ -400,6 +422,9 @@ void ARangeController::PlayerTick(float DeltaTime)
         SetControlRotation(FRotator::ZeroRotator);
         Shots = Hits = 0;
         HeadHits = 0;
+        BurstHits = BurstShots = 0;
+        HitMask = HeadMask = 0;
+        LastZone.Reset();
         Recoil = {};
         Magazine = {};
         PendingShots = 0;
@@ -461,7 +486,7 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
             bQuietWalk = Movement->bQuietWalk && !bCrouched && !bInAir;
             AirPenalty = bInAir ? RangeRifle::AirInaccuracy(Movement->Velocity.Z / RangeRifle::Unit) : 0;
         }
-        if (bCheck)
+        if (bCheck && StrafeStage < 13)
         {
             for (int32 Index = 0; Index < PendingShots; ++Index) Shoot(Index);
         }
@@ -475,7 +500,12 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
             if (Magazine.Tick(LastTime, bCanFire && PendingShots > 0, bCanFire && bHeld,
                 WasInputKeyJustPressed(EKeys::E)))
             {
-                if (bNewBurstPending) Recoil.BurstShots = 0;
+                if (bNewBurstPending)
+                {
+                    Recoil.BurstShots = 0;
+                    BurstHits = BurstShots = 0;
+                    HitMask = HeadMask = 0;
+                }
                 bNewBurstPending = false;
                 Shoot(PendingShots > 0 ? 0 : INDEX_NONE);
             }
@@ -503,7 +533,7 @@ void ARangeController::Shoot(int32 Index)
         Error = Sample(Radius);
         Error += Sample(RangeRifle::Spread);
     }
-    const FRotator Kick = bCheck ? FRotator::ZeroRotator : Recoil.ShotKick();
+    const FRotator Kick = bCheck && StrafeStage < 13 ? FRotator::ZeroRotator : Recoil.ShotKick();
     Recoil.RegisterShot();
     // Both traces use the same shot so only the aim timestamp differs.
     const FVector LocalRay = Kick.RotateVector(FVector(1, Error.X, Error.Y).GetSafeNormal());
@@ -515,7 +545,7 @@ void ARangeController::Shoot(int32 Index)
     const bool bHit = Target && Target->ActorHasTag(TEXT("Dummy"));
     const FString Zone = bHit ? Target->Tags.Last().ToString() : TEXT("Miss");
     ++Shots;
-    if (bCheck && !bInputTest)
+    if (bCheck && !bInputTest && StrafeStage < 13)
     {
         bAimValid &= Shots == 1 ? SpeedUnits >= RangeRifle::Speed - 0.1 && Error.Size() > RangeRifle::Standing + RangeRifle::Spread
             : SpeedUnits < 0.01 && Radius < RangeRifle::Standing + 0.0078;
@@ -532,6 +562,17 @@ void ARangeController::Shoot(int32 Index)
     }
     if (bHit) ++Hits;
     if (Zone == TEXT("Head")) ++HeadHits;
+    if (BurstShots < FRangeMagazine::Capacity)
+    {
+        if (bHit)
+        {
+            ++BurstHits;
+            HitMask |= 1u << BurstShots;
+        }
+        if (Zone == TEXT("Head")) HeadMask |= 1u << BurstShots;
+        ++BurstShots;
+        LastZone = Zone.ToUpper();
+    }
     MarkerTime = bHit ? 0.16f : 0.f;
     if (bRecording)
     {

@@ -51,6 +51,11 @@ public:
     int32 Shots = 0;
     int32 Hits = 0;
     int32 HeadHits = 0;
+    int32 BurstHits = 0;
+    int32 BurstShots = 0;
+    FString LastZone;
+    uint32 HitMask = 0;
+    uint32 HeadMask = 0;
     double SpeedUnits = 0;
     bool bCrouched = false;
     bool bQuietWalk = false;
@@ -90,6 +95,9 @@ private:
     double BenchmarkStart = 0;
     int32 CheckFrame = 0;
     int32 StrafeStage = 0;
+    int32 StepsBeforeWalk = 0;
+    double WalkStartX = 0;
+    double BurstTestStart = 0;
     double JumpCheckStartZ = 0;
     double JumpCheckApex = 0;
     double JumpCheckLandedAt = 0;

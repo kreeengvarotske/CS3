@@ -32,6 +32,8 @@ public:
     URangeMovement();
     bool bQuietWalk = false;
     double GetStaminaPenalty() const { return StaminaPenalty; }
+    int32 GetStepCount() const { return Steps; }
+    int32 GetLandingCount() const { return Landings; }
     void ResetStamina() { StaminaPenalty = 0; StepDistance = 0; }
     virtual float GetGravityZ() const override;
     virtual float GetMaxSpeed() const override;
@@ -46,6 +48,8 @@ protected:
 private:
     double StaminaPenalty = 0;
     double StepDistance = 0;
+    int32 Steps = 0;
+    int32 Landings = 0;
     UPROPERTY()
     TObjectPtr<class USoundBase> Footstep;
 };
