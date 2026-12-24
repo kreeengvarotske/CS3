@@ -10,6 +10,32 @@
 #include "RangeRewind.h"
 #include "RangeNetwork.generated.h"
 
+UENUM()
+enum class ERangeRoundPhase : uint8 { Waiting, Freeze, Live, Result, Sandbox };
+
+USTRUCT()
+struct FRangeRoundState
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    ERangeRoundPhase Phase = ERangeRoundPhase::Waiting;
+    UPROPERTY()
+    int32 Number = 0;
+    UPROPERTY()
+    double Deadline = 0;
+    UPROPERTY()
+    int32 Winner = INDEX_NONE;
+    UPROPERTY()
+    int32 AttackWins = 0;
+    UPROPERTY()
+    int32 DefenseWins = 0;
+    UPROPERTY()
+    bool bTimedOut = false;
+
+    bool AllowsCombat() const { return Phase == ERangeRoundPhase::Live || Phase == ERangeRoundPhase::Sandbox; }
+};
+
 UCLASS()
 class ARangeNetPawn : public ARangeCharacter
 {
@@ -20,6 +46,7 @@ public:
     void Tick(float DeltaSeconds) override;
     bool SamplePose(double Time, FRangePose& Result) const;
     FRangePose CurrentPose() const;
+    void ResetForRound();
 
     UPROPERTY(Replicated)
     int32 Slot = INDEX_NONE;
@@ -46,6 +73,10 @@ class ARangeNetState : public AGameStateBase
     GENERATED_BODY()
 public:
     ARangeNetState();
+    void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+    UPROPERTY(Replicated)
+    FRangeRoundState Round;
 };
 
 UCLASS()
@@ -73,15 +104,17 @@ public:
     int32 ServerShots = 0;
     UPROPERTY(Replicated)
     bool bReloading = false;
+    void ResetRoundWeapon();
 
 private:
     UFUNCTION(Server, Reliable)
-    void ServerTrigger(bool bHeld, FRotator Aim, double ViewTime);
+    void ServerTrigger(bool bHeld, FRotator Aim, double ViewTime, int32 RoundNumber);
     UFUNCTION(Server, Reliable)
-    void ServerReload();
+    void ServerReload(int32 RoundNumber);
 
     void FireOnServer(ARangeNetPawn& Shooter);
     void RunNetworkCheck(ARangeNetPawn& Pawn);
+    void RunRoundCheck(ARangeNetPawn& PlayerPawn);
     void SendTrigger(bool bHeld);
 
     FRangeWeapon Weapon;
@@ -95,6 +128,10 @@ private:
     bool bQuietWalkReported = false;
     bool bCheckReported = false;
     bool bMovingCheck = false;
+    bool bRoundCheck = false;
+    bool bCheckFiring = false;
+    int32 LastCheckedReset = 0;
+    int32 LastCheckedResult = 0;
     FRotator PressAim = FRotator::ZeroRotator;
     double PressViewTime = -1;
     int32 CheckStage = 0;
@@ -107,5 +144,12 @@ class ARangeNetMode : public AGameModeBase
     GENERATED_BODY()
 public:
     ARangeNetMode();
+    void BeginPlay() override;
+    void Tick(float DeltaSeconds) override;
     void RestartPlayer(AController* NewPlayer) override;
+    void ReportElimination(int32 WinningSlot);
+
+private:
+    void FinishRound(int32 WinningSlot, bool bTimedOut);
+    bool bFastRoundCheck = false;
 };

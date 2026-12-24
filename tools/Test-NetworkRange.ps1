@@ -4,11 +4,13 @@ param(
     [ValidateRange(1024, 65535)]
     [int] $Port = 17777,
     [switch] $Emulated,
-    [switch] $MovingCheck
+    [switch] $MovingCheck,
+    [switch] $Rounds
 )
 
 $ErrorActionPreference = 'Stop'
 if ($MovingCheck -and !$Emulated) { throw 'Use -Emulated with -MovingCheck.' }
+if ($Rounds -and $MovingCheck) { throw 'Run -Rounds and -MovingCheck separately.' }
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
 $build = Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat'
@@ -46,11 +48,13 @@ function Wait-RangeNetworkLog($Log, $Pattern, $Process) {
 }
 
 try {
+    $serverMode = if ($Rounds) { '-NetRoundsCheck' } else { '-NetSandbox' }
+    $clientMode = if ($Rounds) { '-NetRoundsCheck' } else { '-NetRangeCheck' }
     $serverLog = Start-RangeNetworkPeer 'server' '/Engine/Maps/Entry?game=/Script/CS3.RangeNetMode' @(
-        '-server', "-port=$Port", '-MULTIHOME=127.0.0.1', '-NetRewindCheck')
+        '-server', "-port=$Port", '-MULTIHOME=127.0.0.1', '-NetRewindCheck', $serverMode)
     Wait-RangeNetworkLog $serverLog "listening on port $Port\b" $processes[0]
-    $profileA = @('-game', '-NetRangeCheck')
-    $profileB = @('-game', '-NetRangeCheck')
+    $profileA = @('-game', $clientMode)
+    $profileB = @('-game', $clientMode)
     if ($Emulated) {
         $profileA += @('-PktLag=90', '-PktIncomingLagMin=90', '-PktIncomingLagMax=90', '-PktLoss=3', '-PktIncomingLoss=3')
         $profileB += @('-PktLag=25', '-PktIncomingLagMin=25', '-PktIncomingLagMax=25', '-PktLoss=7', '-PktIncomingLoss=7')
@@ -62,6 +66,18 @@ try {
     $clientA = Start-RangeNetworkPeer 'client-a' "127.0.0.1:$Port" $profileA
     Wait-RangeNetworkLog $serverLog 'Net range joined slot=0' $processes[0]
     $clientB = Start-RangeNetworkPeer 'client-b' "127.0.0.1:$Port" $profileB
+    if ($Rounds) {
+        Wait-RangeNetworkLog $clientA 'Net rounds client PASS slot=0 score=1:2' $processes[1]
+        Wait-RangeNetworkLog $clientB 'Net rounds client PASS slot=1 score=1:2' $processes[2]
+        foreach ($result in @('round=1 winner=0 reason=elimination score=1:0',
+            'round=2 winner=1 reason=elimination score=1:1', 'round=3 winner=1 reason=time score=1:2')) {
+            Wait-RangeNetworkLog $serverLog "Net round result $result" $processes[0]
+        }
+        Get-ChildItem -LiteralPath $logs -Filter '*.log' | Select-String 'Net rounds? ' |
+            ForEach-Object { $_.Line }
+        Write-Host "Network rounds PASS. Logs at $logs"
+        return
+    }
     Wait-RangeNetworkLog $clientA 'Net range client PASS' $processes[1]
     Wait-RangeNetworkLog $clientB 'Net range client PASS' $processes[2]
     $required = @('server movement slot=0', 'server movement slot=1', 'server quiet walk slot=0',
