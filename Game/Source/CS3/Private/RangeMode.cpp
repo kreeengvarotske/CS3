@@ -1,6 +1,7 @@
 #include "Range.h"
 #include "RangeMovement.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/StaticMesh.h"
@@ -134,9 +135,35 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
         return;
     }
 
+    const bool bBatchArchitecture = FParse::Param(FCommandLine::Get(), TEXT("RangeInstancedMeshes"));
+    AActor* Architecture = bBatchArchitecture ? World->SpawnActor<AActor>() : nullptr;
+    TMap<FColor, UInstancedStaticMeshComponent*> Batches;
+    int32 ArchitectureParts = 0;
     bool bCenterLane = false;
     auto Part = [&](FVector Position, FVector Size, FColor Color, FName Zone = NAME_None)
     {
+        if (Zone.IsNone())
+        {
+            ++ArchitectureParts;
+            if (Architecture)
+            {
+                auto*& Batch = Batches.FindOrAdd(Color);
+                if (!Batch)
+                {
+                    Batch = NewObject<UInstancedStaticMeshComponent>(Architecture);
+                    Architecture->AddInstanceComponent(Batch);
+                    if (Architecture->GetRootComponent()) Batch->SetupAttachment(Architecture->GetRootComponent());
+                    else Architecture->SetRootComponent(Batch);
+                    Batch->SetMobility(EComponentMobility::Static);
+                    Batch->SetStaticMesh(Cube);
+                    Batch->SetCollisionProfileName(TEXT("BlockAll"));
+                    if (auto* Material = Batch->CreateDynamicMaterialInstance(0, Base))
+                        Material->SetVectorParameterValue(TEXT("Color"), FLinearColor::FromSRGBColor(Color));
+                }
+                Batch->AddInstance(FTransform(FQuat::Identity, Position, Size / 100.0));
+                return;
+            }
+        }
         AStaticMeshActor* Actor = World->SpawnActor<AStaticMeshActor>(Position, FRotator::ZeroRotator);
         UStaticMeshComponent* Mesh = Actor->GetStaticMeshComponent();
         Mesh->SetMobility(EComponentMobility::Movable);
@@ -205,6 +232,12 @@ void ARangeMode::InitGame(const FString& Map, const FString& Options, FString& E
             Part({X, Lane + Sign * 12, 36}, {20, 16, 72}, Steel, TEXT("Leg"));
         }
     }
+
+    if (Architecture)
+        for (const auto& Batch : Batches)
+            Batch.Value->RegisterComponent();
+    UE_LOG(LogTemp, Display, TEXT("Range architecture parts=%d components=%d"),
+        ArchitectureParts, Architecture ? Batches.Num() : ArchitectureParts);
 
     auto Light = [&](FRotator Angle, float Intensity)
     {

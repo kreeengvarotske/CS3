@@ -1,4 +1,6 @@
 #include "Range.h"
+#include "DynamicRHI.h"
+#include "RenderTimer.h"
 #include "RangeMovement.h"
 #include "RangeClickProbe.h"
 #include "Framework/Application/SlateApplication.h"
@@ -398,6 +400,18 @@ void ARangeController::PlayerTick(float DeltaTime)
         }
         if (bRecording)
         {
+            if (BenchmarkStart > 0)
+            {
+                BenchmarkGameMs += FPlatformTime::ToMilliseconds(GGameThreadTime);
+                BenchmarkRenderMs += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+                ++BenchmarkCpuSamples;
+                const uint32 GpuCycles = RHIGetGPUFrameCycles();
+                if (GpuCycles > 0)
+                {
+                    BenchmarkGpuMs += FPlatformTime::ToMilliseconds(GpuCycles);
+                    ++BenchmarkGpuSamples;
+                }
+            }
             CurrentInput.Frame = GFrameCounter;
             CurrentInput.FrameMs = FrameMs;
             CurrentInput.MaxFPS = MaxFPS;
@@ -416,6 +430,9 @@ void ARangeController::PlayerTick(float DeltaTime)
         }
         else if (bRecording && Now - BenchmarkStart >= 12)
         {
+            UE_LOG(LogTemp, Display, TEXT("Range stage times Game=%.3f ms Render=%.3f ms GPU=%.3f ms CPU_samples=%d GPU_samples=%d"),
+                BenchmarkGameMs / FMath::Max(1, BenchmarkCpuSamples), BenchmarkRenderMs / FMath::Max(1, BenchmarkCpuSamples),
+                BenchmarkGpuSamples > 0 ? BenchmarkGpuMs / BenchmarkGpuSamples : -1., BenchmarkCpuSamples, BenchmarkGpuSamples);
             SaveCapture();
             BenchmarkStart = 0;
             ConsoleCommand(TEXT("Quit"));

@@ -113,6 +113,11 @@ private:
     bool bStopAfterCamera = false;
     bool bCheck = false;
     double BenchmarkStart = 0;
+    double BenchmarkGameMs = 0;
+    double BenchmarkRenderMs = 0;
+    double BenchmarkGpuMs = 0;
+    int32 BenchmarkCpuSamples = 0;
+    int32 BenchmarkGpuSamples = 0;
     int32 CheckFrame = 0;
     int32 StrafeStage = 0;
     int32 StepsBeforeWalk = 0;

@@ -3,9 +3,12 @@ param(
     [string] $Engine = 'D:\CS3\Engine\UE_5.9',
     [switch] $Check,
     [switch] $Benchmark,
+    [switch] $InstancedMeshes,
     [switch] $LowEffects,
     [switch] $ClickProbe,
     [switch] $AutoRecord,
+    [ValidateRange(25, 100)]
+    [int] $BenchmarkScreenPercentage = 100,
     [ValidateRange(0.001, 0.5)]
     [double] $Sensitivity = 0.05,
     [ValidateRange(0, 1000)]
@@ -15,6 +18,9 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($Benchmark -and ($Check -or $AutoRecord -or $ClickProbe)) {
     throw 'Run -Benchmark separately from -Check, -AutoRecord and -ClickProbe.'
+}
+if ($PSBoundParameters.ContainsKey('BenchmarkScreenPercentage') -and !$Benchmark) {
+    throw 'Use -BenchmarkScreenPercentage with -Benchmark.'
 }
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
@@ -27,12 +33,13 @@ if (!(Test-Path -LiteralPath $build) -or !(Test-Path -LiteralPath $editor)) {
 if ($LASTEXITCODE -ne 0) { throw "Editor build failed ($LASTEXITCODE)" }
 
 $commands = "t.MaxFPS $MaxFPS"
-if ($Benchmark) { $commands += ',r.ScreenPercentage 100' }
+if ($Benchmark) { $commands += ",r.ScreenPercentage $BenchmarkScreenPercentage" }
 if ($LowEffects) {
     $commands += ',r.AmbientOcclusionLevels 0,r.SSR.Quality 0,r.DepthOfFieldQuality 0,r.LensFlareQuality 0,r.MotionBlurQuality 0,r.SceneColorFringeQuality 0'
 }
 $options = @($project, '-game', '-dx11', '-culture=en', '-NoLiveCoding', '-windowed',
     '-ResX=1280', '-ResY=720', '-nosplash', '-nop4', "-ExecCmds=$commands")
+if ($InstancedMeshes) { $options += '-RangeInstancedMeshes' }
 if (!$Check -and !$Benchmark) {
     if ($ClickProbe) { $options += '-ClickProbe' }
     if ($AutoRecord) { $options += '-RangeAutoRecord' }
@@ -56,7 +63,9 @@ if ($Benchmark) {
     if ($stats.Frames -ne [int]$capture.Matches[0].Groups[1].Value -or $stats.Seconds -lt 11.99) {
         throw "Incomplete benchmark. See $path"
     }
-    Write-Host "LowEffects=$LowEffects MaxFPS=$MaxFPS Measurements=$path"
+    Write-Host "LowEffects=$LowEffects InstancedMeshes=$InstancedMeshes ScreenPercentage=$BenchmarkScreenPercentage MaxFPS=$MaxFPS Measurements=$path"
+    $stageTimes = $lines | Select-String 'Range stage times (.+)$' | Select-Object -Last 1
+    if ($stageTimes) { Write-Host $stageTimes.Matches[0].Groups[1].Value }
     $stats
     return
 }
