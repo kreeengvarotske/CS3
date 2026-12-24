@@ -240,8 +240,31 @@ void ARangeController::InjectCheckInput(float DeltaTime)
         if (FPlatformTime::Seconds() - JumpCheckLandedAt >= 0.1)
         {
             Key(EKeys::SpaceBar, IE_Released);
-            UE_LOG(LogTemp, Display, TEXT("Movement check jump height=%.2f units"), JumpCheckApex);
+            FirstJumpApex = JumpCheckApex;
             StrafeStage = 10;
+        }
+    }
+    else if (StrafeStage == 10)
+    {
+        Key(EKeys::SpaceBar, IE_Pressed);
+        JumpCheckStartZ = PlayerCharacter->GetActorLocation().Z;
+        JumpCheckApex = 0;
+        StrafeStage = 11;
+    }
+    else if (StrafeStage == 11 && PlayerCharacter->GetCharacterMovement()->IsFalling())
+    {
+        Key(EKeys::SpaceBar, IE_Released);
+        StrafeStage = 12;
+    }
+    else if (StrafeStage == 12)
+    {
+        const double Height = (PlayerCharacter->GetActorLocation().Z - JumpCheckStartZ) / RangeRifle::Unit;
+        JumpCheckApex = FMath::Max(JumpCheckApex, Height);
+        if (PlayerCharacter->GetCharacterMovement()->IsMovingOnGround())
+        {
+            bAimValid &= JumpCheckApex > 35 && JumpCheckApex < FirstJumpApex - 3;
+            UE_LOG(LogTemp, Display, TEXT("Movement check jump height first=%.2f second=%.2f units"), FirstJumpApex, JumpCheckApex);
+            StrafeStage = 13;
         }
     }
 }
@@ -333,9 +356,9 @@ void ARangeController::PlayerTick(float DeltaTime)
         bAimValid &= bMoved && Shots == 0 && RangePawn
             && RangePawn->GetActorLocation().Size2D() < 1 && GetControlRotation().IsNearlyZero();
     }
-    if (bCheck && (StrafeStage == 10 || CheckFrame >= 3000))
+    if (bCheck && (StrafeStage == 13 || CheckFrame >= 3000))
     {
-        const bool bPassed = bAimValid && StrafeStage == 10 && Shots == 2;
+        const bool bPassed = bAimValid && StrafeStage == 13 && Shots == 2;
         UE_LOG(LogTemp, Display, TEXT("RangeCheck %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"));
         ConsoleCommand(TEXT("Quit"));
         return;
@@ -372,6 +395,7 @@ void ARangeController::PlayerTick(float DeltaTime)
         const double ResetHeight = bCrouched ? RangePawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 6.0 : 94.0;
         RangePawn->TeleportTo(FVector(0, 0, ResetHeight), FRotator::ZeroRotator);
         Movement->StopMovementImmediately();
+        Movement->ResetStamina();
         RangePawn->StopJumping();
         SetControlRotation(FRotator::ZeroRotator);
         Shots = Hits = 0;
@@ -433,6 +457,7 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
         {
             const auto* Movement = CastChecked<URangeMovement>(PlayerCharacter->GetCharacterMovement());
             bInAir = Movement->IsFalling();
+            StaminaPenalty = Movement->GetStaminaPenalty();
             bQuietWalk = Movement->bQuietWalk && !bCrouched && !bInAir;
             AirPenalty = bInAir ? RangeRifle::AirInaccuracy(Movement->Velocity.Z / RangeRifle::Unit) : 0;
         }

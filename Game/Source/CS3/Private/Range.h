@@ -56,6 +56,7 @@ public:
     bool bQuietWalk = false;
     bool bInAir = false;
     double AirPenalty = 0;
+    double StaminaPenalty = 0;
     FRangeRecoil Recoil;
     FRandomStream ShotRandom;
     int32 TargetSpeed = 0;
@@ -92,6 +93,7 @@ private:
     double JumpCheckStartZ = 0;
     double JumpCheckApex = 0;
     double JumpCheckLandedAt = 0;
+    double FirstJumpApex = 0;
     bool bMoved = false;
     bool bAimValid = true;
     double LastTime = 0;

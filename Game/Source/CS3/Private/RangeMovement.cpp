@@ -1,4 +1,6 @@
 #include "RangeMovement.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 
 namespace RangeRifle
 {
@@ -7,6 +9,10 @@ namespace RangeRifle
     constexpr double Accelerate = 5.5;
     constexpr double AirAccelerate = 12.0;
     constexpr double AirWishLimit = 30.0;
+    constexpr double JumpCost = 0.08;
+    constexpr double LandingCost = 0.05;
+    constexpr double MaxStaminaPenalty = 80.0;
+    constexpr double StaminaRecovery = 60.0;
 
     // Work in movement units. Opposite input fights the remaining velocity;
     // releasing both keys only applies ground friction.
@@ -104,6 +110,53 @@ float URangeMovement::GetMaxSpeed() const
     return Super::GetMaxSpeed();
 }
 
+void URangeMovement::BeginPlay()
+{
+    Super::BeginPlay();
+    Footstep = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/ConcreteStep.ConcreteStep"), nullptr, LOAD_NoWarn);
+    UE_LOG(LogTemp, Display, TEXT("Range footstep asset %s"), Footstep ? TEXT("loaded") : TEXT("missing"));
+}
+
+bool URangeMovement::DoJump(bool bReplayingMoves, float DeltaTime)
+{
+    if (!Super::DoJump(bReplayingMoves, DeltaTime)) return false;
+    Velocity.Z *= 1.0 - StaminaPenalty / 100.0;
+    StaminaPenalty = FMath::Min(RangeRifle::MaxStaminaPenalty,
+        StaminaPenalty + RangeRifle::JumpCost * RangeRifle::JumpImpulse);
+    return true;
+}
+
+void URangeMovement::ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations)
+{
+    const double LandingSpeed = FMath::Max(0.0, -Velocity.Z / RangeRifle::Unit);
+    StaminaPenalty = FMath::Min(RangeRifle::MaxStaminaPenalty, StaminaPenalty + RangeRifle::LandingCost * LandingSpeed);
+    Super::ProcessLanded(Hit, RemainingTime, Iterations);
+}
+
+void URangeMovement::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
+{
+    Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
+    StaminaPenalty = FMath::Max(0.0, StaminaPenalty - RangeRifle::StaminaRecovery * DeltaSeconds);
+    if (!IsMovingOnGround() || IsCrouching() || bQuietWalk || bJustTeleported)
+    {
+        StepDistance = 0;
+        return;
+    }
+
+    constexpr double StepSpacing = 200.0; // cm traveled per audible step on the range
+    const double Distance = FVector::Dist2D(UpdatedComponent->GetComponentLocation(), OldLocation);
+    if (Distance > StepSpacing)
+    {
+        StepDistance = 0;
+        return;
+    }
+    StepDistance += Distance;
+    if (StepDistance < StepSpacing) return;
+    StepDistance -= StepSpacing;
+    if (Footstep && CharacterOwner->IsLocallyControlled())
+        UGameplayStatics::PlaySound2D(this, Footstep, 0.7f);
+}
+
 void URangeMovement::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)
 {
     if (bFluid || HasAnimRootMotion() || (!IsMovingOnGround() && !IsFalling()))
@@ -120,8 +173,10 @@ void URangeMovement::CalcVelocity(float DeltaTime, float Friction, bool bFluid, 
         return;
     }
     const FVector Planar(Velocity.X, Velocity.Y, 0);
-    const double MaxSpeed = IsCrouching() ? RangeRifle::CrouchSpeed :
+    const double StanceSpeed = IsCrouching() ? RangeRifle::CrouchSpeed :
         bQuietWalk ? RangeRifle::WalkSpeed : RangeRifle::Speed;
+    const double StaminaScale = 1.0 - StaminaPenalty / 100.0;
+    const double MaxSpeed = StanceSpeed * FMath::Square(StaminaScale);
     Velocity = RangeRifle::Advance(Planar / RangeRifle::Unit, Acceleration.GetSafeNormal2D(),
         DeltaTime, MaxSpeed) * RangeRifle::Unit;
 }

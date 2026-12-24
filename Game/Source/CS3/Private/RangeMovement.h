@@ -31,9 +31,23 @@ class URangeMovement : public UCharacterMovementComponent
 public:
     URangeMovement();
     bool bQuietWalk = false;
+    double GetStaminaPenalty() const { return StaminaPenalty; }
+    void ResetStamina() { StaminaPenalty = 0; StepDistance = 0; }
     virtual float GetGravityZ() const override;
     virtual float GetMaxSpeed() const override;
     virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
+    virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
+
+protected:
+    virtual void BeginPlay() override;
+    virtual void ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations) override;
+    virtual void OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity) override;
+
+private:
+    double StaminaPenalty = 0;
+    double StepDistance = 0;
+    UPROPERTY()
+    TObjectPtr<class USoundBase> Footstep;
 };
 
 UCLASS()

@@ -36,6 +36,9 @@ void ARangeHUD::DrawHUD()
         PC->bQuietWalk ? TEXT("WALK") : MotionPenalty > 0 ? TEXT("MOVING") : TEXT("STEADY");
     DrawText(Stance, MotionPenalty > 0 ? Amber : Mint,
         X + 16, Canvas->SizeY - 94, Font);
+    DrawRect(Ink, X - 104, Canvas->SizeY - 137, 208, 30);
+    DrawText(FString::Printf(TEXT("STAMINA  %d%%"), FMath::RoundToInt32(100 - PC->StaminaPenalty)),
+        PC->StaminaPenalty > 0 ? Amber : Mint, X - 90, Canvas->SizeY - 130, Font);
     const FRangeMagazine& Magazine = PC->GetMagazine();
     const FString Ammo = Magazine.IsReloading() ? FString(TEXT("RELOADING")) :
         FString::Printf(TEXT("%02d / %02d    E RELOAD"), Magazine.Rounds, FRangeMagazine::Capacity);
