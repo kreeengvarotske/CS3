@@ -900,7 +900,10 @@ void ARangeNetController::ReportClientBenchmark() const
     Sorted.Sort();
     double ElapsedMs = 0;
     for (double IntervalMs : Sorted) ElapsedMs += IntervalMs;
-    const int32 P99Index = FMath::CeilToInt32(0.99 * Sorted.Num()) - 1;
-    UE_LOG(LogTemp, Display, TEXT("Net client benchmark fps=%.1f p99_ms=%.2f frames=%d"),
-        1000.0 * Sorted.Num() / ElapsedMs, Sorted[P99Index], Sorted.Num());
+    const auto Percentile = [&Sorted](double Fraction)
+    {
+        return Sorted[FMath::CeilToInt32(Fraction * Sorted.Num()) - 1];
+    };
+    UE_LOG(LogTemp, Display, TEXT("Net client benchmark fps=%.1f p99_ms=%.2f frames=%d p50_ms=%.2f p95_ms=%.2f"),
+        1000.0 * Sorted.Num() / ElapsedMs, Percentile(0.99), Sorted.Num(), Percentile(0.50), Percentile(0.95));
 }

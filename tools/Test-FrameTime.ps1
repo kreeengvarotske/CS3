@@ -15,6 +15,8 @@ try {
         throw "Unexpected elapsed time, rate or maximum: $stats"
     }
     Assert-FrameStats (100..1) 50.5 99
+    $stats = & "$PSScriptRoot/Measure-FrameTime.ps1" -Path $file
+    if ($stats.P95Ms -ne 95) { throw "Unexpected P95: $stats" }
     foreach ($bad in @('0', '-1', 'NaN', 'Infinity', 'n/a')) {
         try {
             Assert-FrameStats @(1, $bad) 1 1

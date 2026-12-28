@@ -109,6 +109,7 @@ public:
 private:
     void Shoot(int32 Index);
     TSharedPtr<class FRangeClickProbe> ClickProbe;
+    TSharedPtr<class FRangeInputTimeline> InputTimeline;
     FRotator RotationBeforeInput;
     void InjectCheckInput(float DeltaTime);
     void StartCapture();

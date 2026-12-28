@@ -1,12 +1,14 @@
 [CmdletBinding()]
 param(
-    [string] $Engine = 'D:\CS3\Engine\UE_5.9',
+    [string] $Engine,
     [string] $Output,
     [ValidateSet('Development', 'Shipping')]
     [string] $Configuration = 'Development'
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\Resolve-Engine.ps1"
+$Engine = Resolve-CS3Engine $Engine
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
 $automation = Join-Path $Engine 'Engine\Build\BatchFiles\RunUAT.bat'

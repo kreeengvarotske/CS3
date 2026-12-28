@@ -3,6 +3,7 @@
 #include "RenderTimer.h"
 #include "RangeMovement.h"
 #include "RangeClickProbe.h"
+#include "RangeInputTimeline.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
@@ -82,12 +83,15 @@ bool ARangeController::InputKey(const FInputKeyEventArgs& Params)
     {
         if (Params.Key == EKeys::MouseX) PendingX += Params.NumSamples;
         if (Params.Key == EKeys::MouseY) PendingY += Params.NumSamples;
+        if (InputTimeline && (Params.Key == EKeys::MouseX || Params.Key == EKeys::MouseY))
+            InputTimeline->Axis(Params.Key == EKeys::MouseX, Params.AmountDepressed, Params.NumSamples, Params.EventTimestamp);
     }
     return Super::InputKey(Params);
 }
 
 void ARangeController::FlushPressedKeys()
 {
+    if (InputTimeline) InputTimeline->DiscardPending();
     if (ClickProbe) ClickProbe->Reset();
     PendingX = PendingY = PendingShots = 0;
     bWaitForTriggerRelease = true;
@@ -100,6 +104,7 @@ void ARangeController::UpdateRotation(float DeltaTime)
     RotationBeforeInput = Before;
     if (PlayerInput)
     {
+        if (InputTimeline) InputTimeline->SampleRotation();
         CurrentInput.MouseX = PlayerInput->GetRawKeyValue(EKeys::MouseX);
         CurrentInput.MouseY = PlayerInput->GetRawKeyValue(EKeys::MouseY);
         RotationInput.Yaw += CurrentInput.MouseX * Sensitivity;
@@ -586,6 +591,7 @@ void ARangeController::UpdateCameraManager(float DeltaSeconds)
     Super::UpdateCameraManager(DeltaSeconds);
     if (PlayerCameraManager && GetPawn())
     {
+        if (InputTimeline) InputTimeline->CameraReady();
         SpeedUnits = GetPawn()->GetVelocity().Size2D() / RangeRifle::Unit;
         const ACharacter* PlayerCharacter = GetCharacter();
         bCrouched = PlayerCharacter && PlayerCharacter->bIsCrouched;
@@ -721,6 +727,8 @@ void ARangeController::Shoot(int32 Index)
 void ARangeController::StartCapture()
 {
     Samples.Reset();
+    if (FParse::Param(FCommandLine::Get(), TEXT("RangeInputTiming")))
+        InputTimeline = MakeShared<FRangeInputTimeline>();
     ShotRows.Reset();
     ShotRows.Add(TEXT("Sample,Frame,X,Y,Z,AimX,AimY,AimZ,Zone,ImpactX,ImpactY,ImpactZ,Probe,PressMs,PressYaw,PressPitch,PressZone"));
     if (bCheck)
@@ -758,7 +766,9 @@ void ARangeController::SaveCapture()
     }
     const bool bSaved = IFileManager::Get().MakeDirectory(*Folder, true)
         && FFileHelper::SaveStringToFile(Frames, *(Base + TEXT("-frames.csv")))
-        && FFileHelper::SaveStringArrayToFile(ShotRows, *(Base + TEXT("-shots.csv")));
+        && FFileHelper::SaveStringArrayToFile(ShotRows, *(Base + TEXT("-shots.csv")))
+        && (!InputTimeline || InputTimeline->Save(Base, bCheck));
+    InputTimeline.Reset();
     Status = bSaved ? TEXT("SAVED") : TEXT("WRITE ERROR");
     UE_LOG(LogTemp, Display, TEXT("Capture %s: %d samples %s"), *Status, Samples.Num(), *Base);
 }

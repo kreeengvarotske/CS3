@@ -37,6 +37,7 @@ $total = ($samples | Measure-Object -Sum).Sum
     Seconds = $total / 1000
     AverageFPS = 1000 * $count / $total
     MedianMs = $median
+    P95Ms = $samples[([int][Math]::Ceiling(0.95 * $count) - 1)]
     P99Ms = $samples[$rank - 1]
     MaxMs = $samples[$count - 1]
 }

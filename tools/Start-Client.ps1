@@ -7,7 +7,11 @@ param(
     [int] $Port = 17777,
     [switch] $FlatRender,
     [switch] $Windowed,
-    [switch] $NoVSync
+    [switch] $NoVSync,
+    [ValidateSet('DX11', 'DX12')]
+    [string] $GraphicsAPI = 'DX11',
+    [ValidateRange(0, 1000)]
+    [int] $MaxFPS = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,10 +23,11 @@ if (!(Test-Path -LiteralPath $Client -PathType Leaf)) {
 }
 $clientPath = (Resolve-Path -LiteralPath $Client).Path
 . "$PSScriptRoot\Game-Display.ps1"
-$effects = 't.MaxFPS 0,r.AmbientOcclusionLevels 0,r.DepthOfFieldQuality 0,r.LensFlareQuality 0,' +
+$effects = "t.MaxFPS $MaxFPS,r.AmbientOcclusionLevels 0,r.DepthOfFieldQuality 0,r.LensFlareQuality 0," +
     (Get-GameDisplayCommands -NoVSync:$NoVSync)
 $arguments = @(
-    "${Server}:$Port", '-dx11', '-nosplash', ('-ExecCmds="{0}"' -f $effects)) +
+    "${Server}:$Port", '-nosplash', ('-ExecCmds="{0}"' -f $effects)) +
+    (Get-GameGraphicsArguments $GraphicsAPI) +
     (Get-GameDisplayArguments -Windowed:$Windowed)
 if ($FlatRender) { $arguments += '-RangeFlatRender' }
 Start-Process -FilePath $clientPath -WorkingDirectory (Split-Path -Parent $clientPath) -ArgumentList $arguments

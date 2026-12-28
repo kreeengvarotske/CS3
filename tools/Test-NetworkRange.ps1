@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string] $Engine = 'D:\CS3\Engine\UE_5.9',
+    [string] $Engine,
     [ValidateRange(1024, 65535)]
     [int] $Port = 17777,
     [switch] $Emulated,
@@ -10,10 +10,16 @@ param(
     [switch] $NoKit,
     [string] $ClientExecutable,
     [switch] $ClientBenchmark,
-    [switch] $FlatRender
+    [switch] $FlatRender,
+    [ValidateSet('DX11', 'DX12')]
+    [string] $GraphicsAPI = 'DX11'
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\Game-Display.ps1"
+if (!$ClientBenchmark -and $PSBoundParameters.ContainsKey('GraphicsAPI')) {
+    throw 'Use -GraphicsAPI with -Rounds -ClientBenchmark. The other tests use NullRHI.'
+}
 if ($MovingCheck -and !$Emulated) { throw 'Use -Emulated with -MovingCheck.' }
 if (($Rounds -and ($MovingCheck -or $Bomb)) -or ($Bomb -and $MovingCheck)) {
     throw 'Select only one scenario using -Rounds, -MovingCheck, or -Bomb.'
@@ -21,7 +27,9 @@ if (($Rounds -and ($MovingCheck -or $Bomb)) -or ($Bomb -and $MovingCheck)) {
 if ($NoKit -and !$Bomb) { throw 'Use -NoKit with -Bomb.' }
 if ($ClientBenchmark -and !$Rounds) { throw 'Use -Rounds with -ClientBenchmark.' }
 if ($FlatRender -and !$ClientBenchmark) { throw 'Use -ClientBenchmark with -FlatRender.' }
-if ($ClientExecutable) { $ClientExecutable = (Resolve-Path -LiteralPath $ClientExecutable).Path }
+if ($ClientExecutable) { $ClientExecutable = Resolve-CS3ClientBinary $ClientExecutable }
+. "$PSScriptRoot\Resolve-Engine.ps1"
+$Engine = Resolve-CS3Engine $Engine
 $game = (Resolve-Path "$PSScriptRoot\..\Game").Path
 $project = Join-Path $game 'CS3.uproject'
 $build = Join-Path $Engine 'Engine\Build\BatchFiles\Build.bat'
@@ -44,12 +52,13 @@ function Start-RangeNetworkPeer($Name, $MapOrAddress, $Extra) {
     $projectArgument = @(('"{0}"' -f $project))
     if ($ClientExecutable -and $Name -ne 'server') {
         $peerExe = $ClientExecutable
-        $projectArgument = @()
+        $projectArgument = @('CS3')
     }
     $graphics = @('-NullRHI', '-ExecCmds="t.MaxFPS 60"')
     if ($ClientBenchmark -and $Name -eq 'client-a') {
-        $graphics = @('-RenderOffscreen', '-dx11', '-windowed', '-ResX=1280', '-ResY=720', '-NetClientBenchmark',
-            '-ExecCmds="t.MaxFPS 0,r.VSync 0,r.AmbientOcclusionLevels 0,r.SSR.Quality 0,r.DepthOfFieldQuality 0,r.LensFlareQuality 0"')
+        $graphics = @('-RenderOffscreen', '-windowed', '-ResX=1280', '-ResY=720', '-NetClientBenchmark',
+            '-ExecCmds="t.MaxFPS 0,r.VSync 0,r.AmbientOcclusionLevels 0,r.SSR.Quality 0,r.DepthOfFieldQuality 0,r.LensFlareQuality 0"') +
+            (Get-GameGraphicsArguments $GraphicsAPI)
         if ($FlatRender) { $graphics += '-RangeFlatRender' }
     }
     $arguments = $projectArgument + @($MapOrAddress, ('-abslog="{0}"' -f $peerLog),
@@ -112,6 +121,7 @@ try {
         Wait-RangeNetworkLog $clientB 'Net rounds client PASS slot=1 score=1:2' $processes[2]
         if ($ClientBenchmark) {
             Wait-RangeNetworkLog $clientA 'Net client benchmark fps=' $processes[1]
+            Assert-GameGraphicsProfile -Log $clientA -GraphicsAPI $GraphicsAPI
             if ($FlatRender) { Wait-RangeNetworkLog $clientA 'Net renderer lighting=flat' $processes[1] }
             (Select-String -LiteralPath $clientA -Pattern 'Net client benchmark fps=' | Select-Object -Last 1).Line
         }
@@ -149,8 +159,18 @@ try {
     Write-Host "Network range PASS. Logs at $logs"
 }
 finally {
-    foreach ($peer in $processes) {
-        if (!$peer.HasExited) { Stop-Process -InputObject $peer }
-        $peer.Dispose()
+    # Stop clients first so they cannot keep running after the server disappears.
+    $cleanupFailures = @()
+    for ($i = $processes.Count - 1; $i -ge 0; $i--) {
+        $peer = $processes[$i]
+        try {
+            if (!$peer.HasExited) { Stop-Process -InputObject $peer }
+            if (!$peer.WaitForExit(5000)) { $cleanupFailures += $peer.Id }
+        } catch {
+            if (!$peer.HasExited) { $cleanupFailures += $peer.Id }
+        } finally {
+            $peer.Dispose()
+        }
     }
+    if ($cleanupFailures.Count) { throw "Test processes still running: $($cleanupFailures -join ', ')" }
 }
